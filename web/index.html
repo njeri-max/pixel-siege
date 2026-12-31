@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pixel Siege</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 2 2' shape-rendering='crispEdges'><path fill='%23ff5d47' d='M0 0h1v1H0z'/><path fill='%2327c2b5' d='M1 0h1v1H1z'/><path fill='%238bd450' d='M0 1h1v1H0z'/><path fill='%23ffcb3d' d='M1 1h1v1H1z'/></svg>">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<canvas id="board" tabindex="0" aria-label="Battlefield. Click or drag to paint, scroll to zoom, hold Space or right-drag to move."></canvas>
+<header>
+  <h1>Pixel Siege</h1>
+  <p id="status" role="status">Connecting…</p>
+</header>
+<section id="scores" aria-label="Territory"></section>
+<canvas id="map" width="160" height="160" aria-label="Minimap. Click to jump."></canvas>
+<footer>
+  <div id="teams" role="radiogroup" aria-label="Your team"></div>
+  <div id="ink"><span id="inktext">Ink</span><div class="track"><i id="inkbar"></i></div></div>
+  <p id="hint">Drag to paint. Scroll to zoom. Space + drag to move.</p>
+</footer>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
