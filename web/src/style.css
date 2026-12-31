@@ -41,13 +41,19 @@ footer { left: 50%; bottom: 20px; transform: translateX(-50%); padding: 14px 18p
 }
 #teams button[aria-checked=true] { opacity: 1; outline: 3px solid #fff4e6; outline-offset: 2px; }
 button:focus-visible, input:focus-visible, #board:focus-visible { outline: 3px solid #fff4e6; }
+#shop { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; font-size: 14px; }
+#shop button { min-height: 40px; padding: 0 12px; border: 0; border-radius: 10px; background: #150b26; color: inherit; font: inherit; font-size: 14px; cursor: pointer; }
+#shop button b { color: #ffcb3d; }
+#shop button:disabled { opacity: .45; cursor: default; }
+#shop button[aria-pressed=true] { background: #fff4e6; color: #1c1030; }
+#shop button[aria-pressed=true] b { color: inherit; }
 #ink { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 10px; font-size: 14px; }
 #ink .track { grid-column: auto; height: 14px; border-radius: 7px; }
 #ink i { --c: #fff4e6; }
 #ink.dry { color: #ffcb3d; }
 #hint { font-size: 13px; color: #cdbbe8; text-align: center; }
 @media (max-width: 720px) {
-  #map, #hint, #top { display: none; }
+  #map, #top { display: none; }
   header { padding: 10px 12px; } h1 { font-size: 18px; }
   aside { width: 150px; padding: 10px 12px; } #scores { gap: 5px; }
   .score { font-size: 13px; }

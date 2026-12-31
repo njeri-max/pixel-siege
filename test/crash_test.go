@@ -84,7 +84,7 @@ func newGame(t *testing.T) *game {
 	if out, err := exec.Command("go", "build", "-o", g.bin, "../cmd/...").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
-	for _, n := range append([]string{"gateway", "gateway-2"}, names...) {
+	for _, n := range append([]string{"gateway", "gateway-2", "shop", "shop-2"}, names...) {
 		l, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
@@ -177,8 +177,12 @@ func (g *game) start(name string) {
 	case "gateway", "gateway-2":
 		// All games share one Redis, but they never run at the same time.
 		cmd = exec.Command(filepath.Join(g.bin, "gateway"), "-addr", g.addrs[name], "-etcd", etcd,
-			"-prefix", "/"+g.topic, "-redis", redis, "-web", "", "-scores", g.topic+":", "-ink", g.ink, "-ink-rate", g.ink)
+			"-prefix", "/"+g.topic, "-redis", redis, "-web", "", "-scores", g.topic+":", "-ink", g.ink, "-ink-rate", g.ink, "-shop", g.addrs["shop"])
 		cmd.Env = append(os.Environ(), "TOKEN_KEY="+g.key)
+	case "shop", "shop-2":
+		cmd = exec.Command(filepath.Join(g.bin, "shop"), "-addr", g.addrs[name], "-brokers", broker, "-topic", g.topic,
+			"-etcd", etcd, "-prefix", "/"+g.topic, "-schema", g.topic, "-give-up", "4s")
+		cmd.Env = append(os.Environ(), "DATABASE_URL="+database())
 	case "scores", "scores-2":
 		cmd = exec.Command(filepath.Join(g.bin, "scores"), "-brokers", broker, "-topic", g.topic, "-redis", redis, "-scores", g.topic+":")
 	}

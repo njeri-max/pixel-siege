@@ -8,6 +8,56 @@ service Canvas {
   // come back in a different order, so they are matched by id.
   rpc Play(stream PlaceRequest) returns (stream PlaceReply);
   rpc GetChunks(GetChunksRequest) returns (GetChunksReply);
+  // Use delivers a purchase to one chunk. It is safe to repeat: an order counts
+  // once and always gets the same answer.
+  rpc Use(UseRequest) returns (UseReply);
+}
+
+// Shop is served by the shop and called by the gateways.
+service Shop {
+  rpc GetWallet(GetWalletRequest) returns (GetWalletReply);
+  // Buy is safe to repeat with the same id, which is how clients should retry.
+  rpc Buy(BuyRequest) returns (BuyReply);
+  rpc GetShields(GetShieldsRequest) returns (GetShieldsReply);
+}
+
+message UseRequest {
+  string order = 1;
+  string item = 2;
+  uint32 chunk = 3;
+  uint32 x = 4;
+  uint32 y = 5;
+  uint32 r = 6;
+  uint32 team = 7;
+  string player = 8;
+  int64 lasts_ms = 9;
+}
+message UseReply { bool landed = 1; } // false: it had no effect, and never will
+
+message GetWalletRequest { string player = 1; }
+message GetWalletReply { int64 coins = 1; }
+
+message BuyRequest {
+  string player = 1;
+  string id = 2; // chosen by the player's browser
+  string item = 3;
+  uint32 x = 4;
+  uint32 y = 5;
+  uint32 team = 6;
+}
+message BuyReply {
+  string status = 1; // pending, done or refunded
+  int64 coins = 2;   // what is left
+}
+
+message GetShieldsRequest {}
+message GetShieldsReply { repeated Shield shields = 1; }
+message Shield {
+  uint32 x = 1;
+  uint32 y = 2;
+  uint32 r = 3;
+  uint32 team = 4;
+  int64 left_ms = 5;
 }
 
 message PlaceRequest {

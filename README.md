@@ -23,7 +23,7 @@ make down    # stops everything, your canvas is kept
 make up CANVAS=5   # more servers, even while people are playing
 ```
 
-Pick a name, then drag to paint, scroll to zoom, hold Space to move around. Open a second window (a private one, so you're someone else) and fight yourself.
+Pick a name, then drag to paint, scroll to zoom, hold Space to move around. Every 10 pixels earn you a coin, and coins buy bombs and shields. Open a second window (a private one, so you're someone else) and fight yourself.
 
 No Docker? With Go and Node installed, `make run` gives you a small version that forgets everything when you close it.
 
@@ -36,8 +36,8 @@ No Docker? With Go and Node installed, `make run` gives you a small version that
 | ✅ | [More than one server](docs/03-scaled-out.md) | sharding, consistent hashing, gRPC, load balancing |
 | ✅ | [It heals itself](docs/04-self-healing.md) | leases, failover, fencing |
 | ✅ | [Fast and fair](docs/05-fast-and-fair.md) | caching, rate limiting, logins, leaderboards |
-| ⏳ | A shop with bombs and shields | transactions, sagas, idempotency |
-| | Seeing inside it | metrics, tracing, dashboards |
+| ✅ | [A shop with bombs and shields](docs/06-shop.md) | transactions, sagas, idempotency |
+| ⏳ | Seeing inside it | metrics, tracing, dashboards |
 | | A control room for breaking things | fault injection, circuit breakers, load shedding |
 | | The finale | timelapse, an AI commentator, Kubernetes |
 
@@ -56,7 +56,7 @@ canvas nodes (3+)   each looks after its own part of the canvas
      |
  event log          every pixel ever painted, in order
      |
-  scores            reads the log and keeps the leaderboard
+scores and shop     read the log: one keeps the leaderboard, one pays out coins
 ```
 
 Your pixel only counts once the event log has it on disk. Then the canvas node tells every gateway, and the gateways tell everyone playing.
@@ -78,6 +78,8 @@ The canvas nodes also keep an eye on each other. If one goes quiet for 3 seconds
 | Killed etcd, which keeps track of who owns what | 0 of 4,044 |
 
 It also kills the leaderboard over and over, wipes it, and checks that it still matches the event log to the pixel.
+
+Then it goes shopping while the shop keeps crashing, and checks that nobody paid twice, paid for nothing, or got a free bomb.
 
 And it has a pretend player watching the whole time, to check that what people see on screen is the real canvas and not a stale one.
 

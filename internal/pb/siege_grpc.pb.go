@@ -21,6 +21,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	Canvas_Play_FullMethodName      = "/siege.v1.Canvas/Play"
 	Canvas_GetChunks_FullMethodName = "/siege.v1.Canvas/GetChunks"
+	Canvas_Use_FullMethodName       = "/siege.v1.Canvas/Use"
 )
 
 // CanvasClient is the client API for Canvas service.
@@ -33,6 +34,9 @@ type CanvasClient interface {
 	// come back in a different order, so they are matched by id.
 	Play(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[PlaceRequest, PlaceReply], error)
 	GetChunks(ctx context.Context, in *GetChunksRequest, opts ...grpc.CallOption) (*GetChunksReply, error)
+	// Use delivers a purchase to one chunk. It is safe to repeat: an order counts
+	// once and always gets the same answer.
+	Use(ctx context.Context, in *UseRequest, opts ...grpc.CallOption) (*UseReply, error)
 }
 
 type canvasClient struct {
@@ -66,6 +70,16 @@ func (c *canvasClient) GetChunks(ctx context.Context, in *GetChunksRequest, opts
 	return out, nil
 }
 
+func (c *canvasClient) Use(ctx context.Context, in *UseRequest, opts ...grpc.CallOption) (*UseReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UseReply)
+	err := c.cc.Invoke(ctx, Canvas_Use_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // CanvasServer is the server API for Canvas service.
 // All implementations must embed UnimplementedCanvasServer
 // for forward compatibility.
@@ -76,6 +90,9 @@ type CanvasServer interface {
 	// come back in a different order, so they are matched by id.
 	Play(grpc.BidiStreamingServer[PlaceRequest, PlaceReply]) error
 	GetChunks(context.Context, *GetChunksRequest) (*GetChunksReply, error)
+	// Use delivers a purchase to one chunk. It is safe to repeat: an order counts
+	// once and always gets the same answer.
+	Use(context.Context, *UseRequest) (*UseReply, error)
 	mustEmbedUnimplementedCanvasServer()
 }
 
@@ -91,6 +108,9 @@ func (UnimplementedCanvasServer) Play(grpc.BidiStreamingServer[PlaceRequest, Pla
 }
 func (UnimplementedCanvasServer) GetChunks(context.Context, *GetChunksRequest) (*GetChunksReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetChunks not implemented")
+}
+func (UnimplementedCanvasServer) Use(context.Context, *UseRequest) (*UseReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method Use not implemented")
 }
 func (UnimplementedCanvasServer) mustEmbedUnimplementedCanvasServer() {}
 func (UnimplementedCanvasServer) testEmbeddedByValue()                {}
@@ -138,6 +158,24 @@ func _Canvas_GetChunks_Handler(srv interface{}, ctx context.Context, dec func(in
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Canvas_Use_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UseRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CanvasServer).Use(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Canvas_Use_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CanvasServer).Use(ctx, req.(*UseRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Canvas_ServiceDesc is the grpc.ServiceDesc for Canvas service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -149,6 +187,10 @@ var Canvas_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "GetChunks",
 			Handler:    _Canvas_GetChunks_Handler,
 		},
+		{
+			MethodName: "Use",
+			Handler:    _Canvas_Use_Handler,
+		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
@@ -158,5 +200,189 @@ var Canvas_ServiceDesc = grpc.ServiceDesc{
 			ClientStreams: true,
 		},
 	},
+	Metadata: "siege.proto",
+}
+
+const (
+	Shop_GetWallet_FullMethodName  = "/siege.v1.Shop/GetWallet"
+	Shop_Buy_FullMethodName        = "/siege.v1.Shop/Buy"
+	Shop_GetShields_FullMethodName = "/siege.v1.Shop/GetShields"
+)
+
+// ShopClient is the client API for Shop service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// Shop is served by the shop and called by the gateways.
+type ShopClient interface {
+	GetWallet(ctx context.Context, in *GetWalletRequest, opts ...grpc.CallOption) (*GetWalletReply, error)
+	// Buy is safe to repeat with the same id, which is how clients should retry.
+	Buy(ctx context.Context, in *BuyRequest, opts ...grpc.CallOption) (*BuyReply, error)
+	GetShields(ctx context.Context, in *GetShieldsRequest, opts ...grpc.CallOption) (*GetShieldsReply, error)
+}
+
+type shopClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewShopClient(cc grpc.ClientConnInterface) ShopClient {
+	return &shopClient{cc}
+}
+
+func (c *shopClient) GetWallet(ctx context.Context, in *GetWalletRequest, opts ...grpc.CallOption) (*GetWalletReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetWalletReply)
+	err := c.cc.Invoke(ctx, Shop_GetWallet_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *shopClient) Buy(ctx context.Context, in *BuyRequest, opts ...grpc.CallOption) (*BuyReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(BuyReply)
+	err := c.cc.Invoke(ctx, Shop_Buy_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *shopClient) GetShields(ctx context.Context, in *GetShieldsRequest, opts ...grpc.CallOption) (*GetShieldsReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetShieldsReply)
+	err := c.cc.Invoke(ctx, Shop_GetShields_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ShopServer is the server API for Shop service.
+// All implementations must embed UnimplementedShopServer
+// for forward compatibility.
+//
+// Shop is served by the shop and called by the gateways.
+type ShopServer interface {
+	GetWallet(context.Context, *GetWalletRequest) (*GetWalletReply, error)
+	// Buy is safe to repeat with the same id, which is how clients should retry.
+	Buy(context.Context, *BuyRequest) (*BuyReply, error)
+	GetShields(context.Context, *GetShieldsRequest) (*GetShieldsReply, error)
+	mustEmbedUnimplementedShopServer()
+}
+
+// UnimplementedShopServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedShopServer struct{}
+
+func (UnimplementedShopServer) GetWallet(context.Context, *GetWalletRequest) (*GetWalletReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetWallet not implemented")
+}
+func (UnimplementedShopServer) Buy(context.Context, *BuyRequest) (*BuyReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method Buy not implemented")
+}
+func (UnimplementedShopServer) GetShields(context.Context, *GetShieldsRequest) (*GetShieldsReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetShields not implemented")
+}
+func (UnimplementedShopServer) mustEmbedUnimplementedShopServer() {}
+func (UnimplementedShopServer) testEmbeddedByValue()              {}
+
+// UnsafeShopServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to ShopServer will
+// result in compilation errors.
+type UnsafeShopServer interface {
+	mustEmbedUnimplementedShopServer()
+}
+
+func RegisterShopServer(s grpc.ServiceRegistrar, srv ShopServer) {
+	// If the following call panics, it indicates UnimplementedShopServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&Shop_ServiceDesc, srv)
+}
+
+func _Shop_GetWallet_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetWalletRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ShopServer).GetWallet(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Shop_GetWallet_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ShopServer).GetWallet(ctx, req.(*GetWalletRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Shop_Buy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(BuyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ShopServer).Buy(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Shop_Buy_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ShopServer).Buy(ctx, req.(*BuyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Shop_GetShields_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetShieldsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ShopServer).GetShields(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Shop_GetShields_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ShopServer).GetShields(ctx, req.(*GetShieldsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+// Shop_ServiceDesc is the grpc.ServiceDesc for Shop service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var Shop_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "siege.v1.Shop",
+	HandlerType: (*ShopServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "GetWallet",
+			Handler:    _Shop_GetWallet_Handler,
+		},
+		{
+			MethodName: "Buy",
+			Handler:    _Shop_Buy_Handler,
+		},
+		{
+			MethodName: "GetShields",
+			Handler:    _Shop_GetShields_Handler,
+		},
+	},
+	Streams:  []grpc.StreamDesc{},
 	Metadata: "siege.proto",
 }

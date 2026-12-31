@@ -16,6 +16,7 @@ import (
 	"github.com/njeri-max/pixel-siege/internal/canvas"
 	"github.com/njeri-max/pixel-siege/internal/eventlog"
 	"github.com/njeri-max/pixel-siege/internal/scores"
+	"github.com/njeri-max/pixel-siege/internal/tally"
 )
 
 func main() {
@@ -38,7 +39,7 @@ func main() {
 	rdb := bus.Connect(*redis)
 	defer rdb.Close()
 
-	c := &scores.Counter{Log: events, Board: scores.Board{Redis: rdb, Prefix: *prefix}, Every: 250 * time.Millisecond}
+	c := &tally.Counter{Log: events, Store: scores.Board{Redis: rdb, Prefix: *prefix}, Every: 250 * time.Millisecond}
 	if err := c.Run(ctx); err != nil {
 		slog.Error("scores stopped", "err", err)
 		os.Exit(1)

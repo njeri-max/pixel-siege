@@ -17,12 +17,21 @@ type Record struct {
 	// nothing personal belongs in it. Pixels from before logins have none.
 	Player string `json:"player,omitempty"`
 	At     int64  `json:"at,omitempty"` // when, in Unix milliseconds
+	// The rest is for items from the shop, which are not pixels. Size and duration
+	// are written down so that changing the shop cannot change history.
+	Item  string `json:"item,omitempty"`
+	Order string `json:"order,omitempty"`
+	R     int    `json:"r,omitempty"`
+	Lasts int64  `json:"lasts,omitempty"` // milliseconds
 }
 
 func (r Record) Encode() []byte {
 	b, _ := json.Marshal(r) // strings and numbers only: cannot fail
 	return b
 }
+
+// Pixel reports whether this is a player painting one pixel.
+func (r Record) Pixel() bool { return !r.Claim && r.Item == "" }
 
 func Decode(data []byte) (r Record, err error) {
 	err = json.Unmarshal(data, &r)

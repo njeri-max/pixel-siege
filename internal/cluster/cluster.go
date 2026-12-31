@@ -64,18 +64,23 @@ func (c *Cluster) Update(s coord.State) {
 	}
 }
 
-// connect must be called with mu held. It returns nil if the address is unusable.
-func (c *Cluster) connect(name, addr string) *node {
-	if n := c.nodes[addr]; n != nil {
-		return n
-	}
-	conn, err := grpc.NewClient(addr,
+// Dial opens a connection to one of our own services.
+func Dial(addr string) (*grpc.ClientConn, error) {
+	return grpc.NewClient(addr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()), // private network only
 		// gRPC looks for its settings in DNS as well as the address. We have none
 		// there, and on some networks that lookup hangs for seconds.
 		grpc.WithDisableServiceConfig(),
 		grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: Keepalive, Timeout: 3 * time.Second}),
 		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoffConfig, MinConnectTimeout: 2 * time.Second}))
+}
+
+// connect must be called with mu held. It returns nil if the address is unusable.
+func (c *Cluster) connect(name, addr string) *node {
+	if n := c.nodes[addr]; n != nil {
+		return n
+	}
+	conn, err := Dial(addr)
 	if err != nil {
 		slog.Error("bad node address", "node", name, "addr", addr, "err", err)
 		return nil
@@ -104,6 +109,22 @@ func (c *Cluster) Place(player string, x, y int, team uint8, done func(uint64, e
 		return
 	}
 	n.place(req, done)
+}
+
+// Use delivers a purchase to the owner of its chunk. An error means we do not know
+// what happened, and the thing to do is to try again.
+func (c *Cluster) Use(ctx context.Context, req *pb.UseRequest) (landed bool, err error) {
+	if req.Chunk >= canvas.NumChunks {
+		return false, fmt.Errorf("no chunk %d", req.Chunk)
+	}
+	c.mu.RLock()
+	n := c.routes[req.Chunk]
+	c.mu.RUnlock()
+	if n == nil {
+		return false, ErrOffline
+	}
+	reply, err := n.rpc.Use(ctx, req)
+	return reply.GetLanded(), err
 }
 
 // Snapshot asks every owner for its chunks at the same time and joins them up.

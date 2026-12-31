@@ -3,6 +3,8 @@ package node
 
 import (
 	"context"
+	"errors"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -72,4 +74,26 @@ func (s *Server) GetChunks(_ context.Context, req *pb.GetChunksRequest) (*pb.Get
 		reply.Chunks = append(reply.Chunks, &pb.Chunk{Id: id, Seq: seq, Pixels: px})
 	}
 	return reply, nil
+}
+
+func (s *Server) Use(ctx context.Context, req *pb.UseRequest) (*pb.UseReply, error) {
+	type answer struct {
+		landed bool
+		err    error
+	}
+	got := make(chan answer, 1)
+	s.World.Use(world.Order{ID: req.Order, Item: req.Item, Player: req.Player, Chunk: int(req.Chunk), X: int(req.X), Y: int(req.Y),
+		R: int(req.R), Team: uint8(min(req.Team, 255)), Lasts: time.Duration(req.LastsMs) * time.Millisecond},
+		func(landed bool, err error) { got <- answer{landed, err} })
+	select {
+	case <-ctx.Done():
+		return nil, status.FromContextError(ctx.Err()).Err()
+	case a := <-got:
+		if errors.Is(a.err, world.ErrBadItem) {
+			return nil, status.Error(codes.InvalidArgument, a.err.Error())
+		} else if a.err != nil {
+			return nil, status.Error(codes.Unavailable, a.err.Error())
+		}
+		return &pb.UseReply{Landed: a.landed}, nil
+	}
 }

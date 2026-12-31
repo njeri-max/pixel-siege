@@ -18,6 +18,7 @@ import (
 	"github.com/njeri-max/pixel-siege/internal/coord"
 	"github.com/njeri-max/pixel-siege/internal/hub"
 	"github.com/njeri-max/pixel-siege/internal/limit"
+	"github.com/njeri-max/pixel-siege/internal/pb"
 	"github.com/njeri-max/pixel-siege/internal/scores"
 )
 
@@ -33,6 +34,7 @@ func main() {
 	ink := api.Ink
 	flag.Float64Var(&ink.Max, "ink", ink.Max, "most ink a player can have")
 	flag.Float64Var(&ink.Rate, "ink-rate", ink.Rate, "ink a player gets back every second")
+	store := flag.String("shop", "", "address of the shop (empty: no shop)")
 	flag.Parse()
 	if *name == "" {
 		*name, _ = os.Hostname()
@@ -68,6 +70,15 @@ func main() {
 	h := hub.New()
 	s := &api.Server{World: c, Hub: h, WebDir: *web, Auth: signer, Limits: limits, Ink: ink, BehindProxy: *proxy,
 		Scores: scores.Board{Redis: rdb, Prefix: *board}}
+	if *store != "" {
+		conn, err := cluster.Dial(*store)
+		if err != nil {
+			slog.Error("bad shop address", "err", err)
+			os.Exit(1)
+		}
+		defer conn.Close()
+		s.Shop = pb.NewShopClient(conn)
+	}
 	started := make(chan struct{})
 	go bus.Listen(ctx, rdb, bus.Listener{
 		Inbox:   inbox,

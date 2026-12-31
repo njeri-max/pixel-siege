@@ -6,6 +6,8 @@ import (
 	"strconv"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/njeri-max/pixel-siege/internal/tally"
 )
 
 // Row is one line of a leaderboard.
@@ -35,7 +37,7 @@ func (b Board) Named(ctx context.Context, id, name string) error {
 }
 
 func (b Board) Top(ctx context.Context, n int) (Table, error) {
-	day := today()
+	day := tally.Today()
 	pipe := b.Redis.Pipeline()
 	d := pipe.ZRevRangeWithScores(ctx, b.day(day), 0, int64(n-1))
 	e := pipe.ZRevRangeWithScores(ctx, b.all(), 0, int64(n-1))
@@ -77,7 +79,7 @@ func (b Board) rows(ctx context.Context, zs []redis.Z) ([]Row, error) {
 }
 
 func (b Board) Mine(ctx context.Context, id string) (Mine, error) {
-	got, err := b.Redis.ZRevRankWithScore(ctx, b.day(today()), id).Result()
+	got, err := b.Redis.ZRevRankWithScore(ctx, b.day(tally.Today()), id).Result()
 	if errors.Is(err, redis.Nil) {
 		return Mine{}, nil
 	}

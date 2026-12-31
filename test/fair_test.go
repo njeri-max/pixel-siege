@@ -111,8 +111,8 @@ func TestGreedyPlayer(t *testing.T) {
 	t.Logf("6 connections on 2 gateways for %d s: %d pixels through (limit %d), %d refused", secs, acked.Load(), most, dry.Load())
 }
 
-// truth counts a player's pixels straight from the log.
-func (g *game) truth(player string) (n int) {
+// log calls fn for every record that counts, straight from the event log.
+func (g *game) log(fn func(chunk int, r record.Record)) {
 	g.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -135,12 +135,15 @@ func (g *game) truth(player string) (n int) {
 	latest := map[int]uint64{}
 	f := log.Follow()
 	f.Add(from)
-	f.Run(ctx, func(id int, _ int64, data []byte) {
+	f.Run(ctx, func(id int, off int64, data []byte) {
+		if off >= end[id] {
+			return
+		}
 		if r, err := record.Decode(data); err != nil {
 			g.t.Error(err)
 		} else {
-			if r.Counts(latest[id]) && r.Player == player {
-				n++
+			if r.Counts(latest[id]) {
+				fn(id, r)
 			}
 			latest[id] = max(latest[id], r.Epoch)
 		}
@@ -151,6 +154,15 @@ func (g *game) truth(player string) (n int) {
 	if left > 0 {
 		g.t.Fatalf("%d records were not read", left)
 	}
+}
+
+// truth counts a player's pixels.
+func (g *game) truth(player string) (n int) {
+	g.log(func(_ int, r record.Record) {
+		if r.Pixel() && r.Player == player {
+			n++
+		}
+	})
 	return n
 }
 
@@ -168,15 +180,7 @@ func TestScoresAreExact(t *testing.T) {
 
 	stop := g.paint()
 	g.healed()
-	var me auth.Player
-	req, _ := http.NewRequest("GET", g.url("/api/me"), nil)
-	req.Header = g.tag
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	json.NewDecoder(resp.Body).Decode(&me)
-	resp.Body.Close()
+	me := g.me()
 	exact := func(what string) {
 		t.Helper()
 		want, got, daily := g.truth(me.ID), 0.0, 0.0

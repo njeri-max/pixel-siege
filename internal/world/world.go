@@ -54,6 +54,7 @@ type chunk struct {
 	next    int64  // offset we expect to read next
 	nextN   uint64
 	pending map[uint64]func(uint64, error)
+	effects effects // shields and orders, from the log like the pixels
 
 	saveMu sync.Mutex
 	saved  uint64 // seq held by the stored snapshot
@@ -163,6 +164,7 @@ func (w *World) Own(ctx context.Context, claims []Claim) error {
 			c.mu.Lock()
 			c.state, c.epoch, c.clean, c.latest, c.next = loading, cl.Epoch, cl.Clean, snap.Epoch, off
 			c.pending = map[uint64]func(uint64, error){}
+			c.effects.load(snap.Extra)
 			c.mu.Unlock()
 			from[cl.ID] = off
 		})
@@ -220,11 +222,30 @@ func (w *World) Place(player string, x, y int, team uint8, done func(seq uint64,
 		return
 	}
 	id := canvas.ChunkOf(x, y)
+	// Asking first saves a write. What counts is still decided in read.
+	allowed := func(c *chunk) error {
+		if c.effects.blocked(x, y, team, time.Now().UnixMilli()) {
+			return ErrShielded
+		}
+		return nil
+	}
+	w.append(id, allowed, record.Record{X: x, Y: y, Team: team, Player: player}, done)
+}
+
+// append writes a record of ours to a chunk we own and calls done when we have
+// read it back. check runs first, with the chunk locked.
+func (w *World) append(id int, check func(*chunk) error, r record.Record, done func(uint64, error)) {
 	c := &w.chunks[id]
 	c.mu.Lock()
+	var err error
 	if c.state != ready {
+		err = ErrNotOwner
+	} else if check != nil {
+		err = check(c)
+	}
+	if err != nil {
 		c.mu.Unlock()
-		done(0, ErrNotOwner)
+		done(0, err)
 		return
 	}
 	c.nextN++
@@ -232,8 +253,8 @@ func (w *World) Place(player string, x, y int, team uint8, done func(seq uint64,
 	c.pending[n] = done
 	c.mu.Unlock()
 
-	data := record.Record{X: x, Y: y, Team: team, Epoch: epoch, N: n, Player: player, At: time.Now().UnixMilli()}.Encode()
-	w.log.Append(id, data, func(_ int64, err error) {
+	r.N, r.Epoch, r.At = n, epoch, time.Now().UnixMilli()
+	w.log.Append(id, r.Encode(), func(_ int64, err error) {
 		if err == nil {
 			return // answered when we read it back
 		}
@@ -271,14 +292,28 @@ func (w *World) read(id int, off int64, data []byte) {
 	counts := r.Counts(c.latest) // the fence: a deposed owner's writes are skipped
 	previous := c.latest
 	c.latest = max(c.latest, r.Epoch)
-	if counts && !r.Claim {
-		ev.X, ev.Y, ev.Team = r.X, r.Y, r.Team
-	}
 	paint := w.hooks.Pixel
 	if c.state == loading { // replayed history is old news to players
 		paint = nil
 	}
-	w.Canvas.Apply(ev, paint) // with no team it only moves the position forward
+	var refused error
+	if counts {
+		c.effects.tick(r.At)
+	}
+	if counts && r.Item != "" {
+		ev.Team = r.Team
+		w.Canvas.ApplyMany(ev, c.effects.use(id, r), paint)
+	} else {
+		if counts && r.Pixel() {
+			// Pixels from before shields existed have no time, and no shields either.
+			if c.effects.blocked(r.X, r.Y, r.Team, c.effects.Clock) {
+				refused = ErrShielded
+			} else {
+				ev.X, ev.Y, ev.Team = r.X, r.Y, r.Team
+			}
+		}
+		w.Canvas.Apply(ev, paint) // with no team it only moves the position forward
+	}
 
 	if r.Claim && r.Epoch == c.epoch && c.state == loading && counts {
 		c.state = ready
@@ -286,7 +321,7 @@ func (w *World) read(id int, off int64, data []byte) {
 	}
 
 	answers := map[uint64]func(uint64, error){}
-	err = nil
+	err = refused
 	if c.latest > c.epoch {
 		// Someone has taken over. Whatever we still had in flight comes after
 		// their claim in the log, so it will not count.
@@ -410,7 +445,7 @@ func (w *World) save(ctx context.Context, id int) error {
 		c.mu.Unlock()
 		return nil
 	}
-	epoch := c.latest
+	epoch, extra := c.latest, c.effects.save()
 	seq, px := w.Canvas.Export(id)
 	c.mu.Unlock()
 	if seq == c.saved {
@@ -418,7 +453,7 @@ func (w *World) save(ctx context.Context, id int) error {
 	}
 	// A frozen owner may wake up here and replace a newer snapshot with its older
 	// one. That is safe: an older snapshot just means more of the log to replay.
-	if err := w.store.Put(ctx, key(id), snapshot.Encode(snapshot.Chunk{Seq: seq, Epoch: epoch, Pixels: px})); err != nil {
+	if err := w.store.Put(ctx, key(id), snapshot.Encode(snapshot.Chunk{Seq: seq, Epoch: epoch, Extra: extra, Pixels: px})); err != nil {
 		return err
 	}
 	c.saved = seq

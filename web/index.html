@@ -29,8 +29,13 @@
 </form>
 <footer hidden>
   <div id="teams" role="radiogroup" aria-label="Your team"></div>
+  <div id="shop" hidden>
+    <span id="coins"></span>
+    <button type="button" data-item="bomb" aria-pressed="false">💣 Bomb <b></b></button>
+    <button type="button" data-item="shield" aria-pressed="false">🛡️ Shield <b></b></button>
+  </div>
   <div id="ink"><span id="inktext">Ink</span><div class="track"><i id="inkbar"></i></div></div>
-  <p id="hint">Drag to paint. Scroll to zoom. Space + drag to move.</p>
+  <p id="hint" role="status">Drag to paint. Scroll to zoom. Space + drag to move.</p>
 </footer>
 <script type="module" src="/src/main.ts"></script>
 </body>

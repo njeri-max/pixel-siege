@@ -50,6 +50,17 @@ services:
     ports: ["127.0.0.1:6379:6379"]
     mem_limit: 128m
 
+  # Coins and orders. Unlike a leaderboard, money needs real transactions.
+  postgres:
+    image: postgres@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    command: postgres -c shared_buffers=32MB -c max_connections=40
+    environment:
+      POSTGRES_USER: siege
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-siege-local-only}
+    ports: ["127.0.0.1:55432:5432"] # not 5432, in case you have your own
+    volumes: ["postgres:/var/lib/postgresql"]
+    mem_limit: 192m
+
   # Where canvas nodes sign in and write down who owns what.
   etcd:
     image: gcr.io/etcd-development/etcd@sha256:330f243d2836a7d6af3d0468c64d308b7db17cc932e0836fabb0f2e28518c58b
@@ -80,7 +91,7 @@ services:
 
   gateway:
     image: pixel-siege:local
-    entrypoint: ["/bin/gateway", "-addr=:8080", "-web=/web", "-behind-proxy", "-redis=redis:6379", "-etcd=etcd:2379"]
+    entrypoint: ["/bin/gateway", "-addr=:8080", "-web=/web", "-behind-proxy", "-shop=shop:9100", "-redis=redis:6379", "-etcd=etcd:2379"]
     environment:
       GOMEMLIMIT: 100MiB
       TOKEN_KEY: ${TOKEN_KEY:-} # signs players' name tags; `make up` creates it
@@ -99,6 +110,17 @@ services:
     restart: unless-stopped
     mem_limit: 128m
 
+  # Pays out coins and delivers bombs and shields. You can still paint without it.
+  shop:
+    image: pixel-siege:local
+    entrypoint: ["/bin/shop", "-brokers=redpanda:9092", "-etcd=etcd:2379"]
+    environment:
+      GOMEMLIMIT: 100MiB
+      DATABASE_URL: postgres://siege:${POSTGRES_PASSWORD:-siege-local-only}@postgres:5432/siege
+    depends_on: [redpanda, etcd, postgres, canvas]
+    restart: unless-stopped
+    mem_limit: 128m
+
   # The front door: shares players between the gateways.
   balancer:
     image: caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
@@ -111,5 +133,6 @@ services:
 
 volumes:
   redpanda:
+  postgres:
   storage:
   etcd:

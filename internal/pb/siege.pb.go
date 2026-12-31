@@ -21,6 +21,538 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type UseRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Order         string                 `protobuf:"bytes,1,opt,name=order,proto3" json:"order,omitempty"`
+	Item          string                 `protobuf:"bytes,2,opt,name=item,proto3" json:"item,omitempty"`
+	Chunk         uint32                 `protobuf:"varint,3,opt,name=chunk,proto3" json:"chunk,omitempty"`
+	X             uint32                 `protobuf:"varint,4,opt,name=x,proto3" json:"x,omitempty"`
+	Y             uint32                 `protobuf:"varint,5,opt,name=y,proto3" json:"y,omitempty"`
+	R             uint32                 `protobuf:"varint,6,opt,name=r,proto3" json:"r,omitempty"`
+	Team          uint32                 `protobuf:"varint,7,opt,name=team,proto3" json:"team,omitempty"`
+	Player        string                 `protobuf:"bytes,8,opt,name=player,proto3" json:"player,omitempty"`
+	LastsMs       int64                  `protobuf:"varint,9,opt,name=lasts_ms,json=lastsMs,proto3" json:"lasts_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UseRequest) Reset() {
+	*x = UseRequest{}
+	mi := &file_siege_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UseRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UseRequest) ProtoMessage() {}
+
+func (x *UseRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_siege_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UseRequest.ProtoReflect.Descriptor instead.
+func (*UseRequest) Descriptor() ([]byte, []int) {
+	return file_siege_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *UseRequest) GetOrder() string {
+	if x != nil {
+		return x.Order
+	}
+	return ""
+}
+
+func (x *UseRequest) GetItem() string {
+	if x != nil {
+		return x.Item
+	}
+	return ""
+}
+
+func (x *UseRequest) GetChunk() uint32 {
+	if x != nil {
+		return x.Chunk
+	}
+	return 0
+}
+
+func (x *UseRequest) GetX() uint32 {
+	if x != nil {
+		return x.X
+	}
+	return 0
+}
+
+func (x *UseRequest) GetY() uint32 {
+	if x != nil {
+		return x.Y
+	}
+	return 0
+}
+
+func (x *UseRequest) GetR() uint32 {
+	if x != nil {
+		return x.R
+	}
+	return 0
+}
+
+func (x *UseRequest) GetTeam() uint32 {
+	if x != nil {
+		return x.Team
+	}
+	return 0
+}
+
+func (x *UseRequest) GetPlayer() string {
+	if x != nil {
+		return x.Player
+	}
+	return ""
+}
+
+func (x *UseRequest) GetLastsMs() int64 {
+	if x != nil {
+		return x.LastsMs
+	}
+	return 0
+}
+
+type UseReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Landed        bool                   `protobuf:"varint,1,opt,name=landed,proto3" json:"landed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UseReply) Reset() {
+	*x = UseReply{}
+	mi := &file_siege_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UseReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UseReply) ProtoMessage() {}
+
+func (x *UseReply) ProtoReflect() protoreflect.Message {
+	mi := &file_siege_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UseReply.ProtoReflect.Descriptor instead.
+func (*UseReply) Descriptor() ([]byte, []int) {
+	return file_siege_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *UseReply) GetLanded() bool {
+	if x != nil {
+		return x.Landed
+	}
+	return false
+}
+
+type GetWalletRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Player        string                 `protobuf:"bytes,1,opt,name=player,proto3" json:"player,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetWalletRequest) Reset() {
+	*x = GetWalletRequest{}
+	mi := &file_siege_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetWalletRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetWalletRequest) ProtoMessage() {}
+
+func (x *GetWalletRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_siege_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetWalletRequest.ProtoReflect.Descriptor instead.
+func (*GetWalletRequest) Descriptor() ([]byte, []int) {
+	return file_siege_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *GetWalletRequest) GetPlayer() string {
+	if x != nil {
+		return x.Player
+	}
+	return ""
+}
+
+type GetWalletReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Coins         int64                  `protobuf:"varint,1,opt,name=coins,proto3" json:"coins,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetWalletReply) Reset() {
+	*x = GetWalletReply{}
+	mi := &file_siege_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetWalletReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetWalletReply) ProtoMessage() {}
+
+func (x *GetWalletReply) ProtoReflect() protoreflect.Message {
+	mi := &file_siege_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetWalletReply.ProtoReflect.Descriptor instead.
+func (*GetWalletReply) Descriptor() ([]byte, []int) {
+	return file_siege_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *GetWalletReply) GetCoins() int64 {
+	if x != nil {
+		return x.Coins
+	}
+	return 0
+}
+
+type BuyRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Player        string                 `protobuf:"bytes,1,opt,name=player,proto3" json:"player,omitempty"`
+	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"` // chosen by the player's browser
+	Item          string                 `protobuf:"bytes,3,opt,name=item,proto3" json:"item,omitempty"`
+	X             uint32                 `protobuf:"varint,4,opt,name=x,proto3" json:"x,omitempty"`
+	Y             uint32                 `protobuf:"varint,5,opt,name=y,proto3" json:"y,omitempty"`
+	Team          uint32                 `protobuf:"varint,6,opt,name=team,proto3" json:"team,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BuyRequest) Reset() {
+	*x = BuyRequest{}
+	mi := &file_siege_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BuyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BuyRequest) ProtoMessage() {}
+
+func (x *BuyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_siege_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BuyRequest.ProtoReflect.Descriptor instead.
+func (*BuyRequest) Descriptor() ([]byte, []int) {
+	return file_siege_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *BuyRequest) GetPlayer() string {
+	if x != nil {
+		return x.Player
+	}
+	return ""
+}
+
+func (x *BuyRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *BuyRequest) GetItem() string {
+	if x != nil {
+		return x.Item
+	}
+	return ""
+}
+
+func (x *BuyRequest) GetX() uint32 {
+	if x != nil {
+		return x.X
+	}
+	return 0
+}
+
+func (x *BuyRequest) GetY() uint32 {
+	if x != nil {
+		return x.Y
+	}
+	return 0
+}
+
+func (x *BuyRequest) GetTeam() uint32 {
+	if x != nil {
+		return x.Team
+	}
+	return 0
+}
+
+type BuyReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        string                 `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"` // pending, done or refunded
+	Coins         int64                  `protobuf:"varint,2,opt,name=coins,proto3" json:"coins,omitempty"`  // what is left
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BuyReply) Reset() {
+	*x = BuyReply{}
+	mi := &file_siege_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BuyReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BuyReply) ProtoMessage() {}
+
+func (x *BuyReply) ProtoReflect() protoreflect.Message {
+	mi := &file_siege_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BuyReply.ProtoReflect.Descriptor instead.
+func (*BuyReply) Descriptor() ([]byte, []int) {
+	return file_siege_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *BuyReply) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *BuyReply) GetCoins() int64 {
+	if x != nil {
+		return x.Coins
+	}
+	return 0
+}
+
+type GetShieldsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetShieldsRequest) Reset() {
+	*x = GetShieldsRequest{}
+	mi := &file_siege_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetShieldsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetShieldsRequest) ProtoMessage() {}
+
+func (x *GetShieldsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_siege_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetShieldsRequest.ProtoReflect.Descriptor instead.
+func (*GetShieldsRequest) Descriptor() ([]byte, []int) {
+	return file_siege_proto_rawDescGZIP(), []int{6}
+}
+
+type GetShieldsReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Shields       []*Shield              `protobuf:"bytes,1,rep,name=shields,proto3" json:"shields,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetShieldsReply) Reset() {
+	*x = GetShieldsReply{}
+	mi := &file_siege_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetShieldsReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetShieldsReply) ProtoMessage() {}
+
+func (x *GetShieldsReply) ProtoReflect() protoreflect.Message {
+	mi := &file_siege_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetShieldsReply.ProtoReflect.Descriptor instead.
+func (*GetShieldsReply) Descriptor() ([]byte, []int) {
+	return file_siege_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *GetShieldsReply) GetShields() []*Shield {
+	if x != nil {
+		return x.Shields
+	}
+	return nil
+}
+
+type Shield struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	X             uint32                 `protobuf:"varint,1,opt,name=x,proto3" json:"x,omitempty"`
+	Y             uint32                 `protobuf:"varint,2,opt,name=y,proto3" json:"y,omitempty"`
+	R             uint32                 `protobuf:"varint,3,opt,name=r,proto3" json:"r,omitempty"`
+	Team          uint32                 `protobuf:"varint,4,opt,name=team,proto3" json:"team,omitempty"`
+	LeftMs        int64                  `protobuf:"varint,5,opt,name=left_ms,json=leftMs,proto3" json:"left_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Shield) Reset() {
+	*x = Shield{}
+	mi := &file_siege_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Shield) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Shield) ProtoMessage() {}
+
+func (x *Shield) ProtoReflect() protoreflect.Message {
+	mi := &file_siege_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Shield.ProtoReflect.Descriptor instead.
+func (*Shield) Descriptor() ([]byte, []int) {
+	return file_siege_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *Shield) GetX() uint32 {
+	if x != nil {
+		return x.X
+	}
+	return 0
+}
+
+func (x *Shield) GetY() uint32 {
+	if x != nil {
+		return x.Y
+	}
+	return 0
+}
+
+func (x *Shield) GetR() uint32 {
+	if x != nil {
+		return x.R
+	}
+	return 0
+}
+
+func (x *Shield) GetTeam() uint32 {
+	if x != nil {
+		return x.Team
+	}
+	return 0
+}
+
+func (x *Shield) GetLeftMs() int64 {
+	if x != nil {
+		return x.LeftMs
+	}
+	return 0
+}
+
 type PlaceRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -34,7 +566,7 @@ type PlaceRequest struct {
 
 func (x *PlaceRequest) Reset() {
 	*x = PlaceRequest{}
-	mi := &file_siege_proto_msgTypes[0]
+	mi := &file_siege_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -46,7 +578,7 @@ func (x *PlaceRequest) String() string {
 func (*PlaceRequest) ProtoMessage() {}
 
 func (x *PlaceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_siege_proto_msgTypes[0]
+	mi := &file_siege_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -59,7 +591,7 @@ func (x *PlaceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlaceRequest.ProtoReflect.Descriptor instead.
 func (*PlaceRequest) Descriptor() ([]byte, []int) {
-	return file_siege_proto_rawDescGZIP(), []int{0}
+	return file_siege_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *PlaceRequest) GetId() uint64 {
@@ -108,7 +640,7 @@ type PlaceReply struct {
 
 func (x *PlaceReply) Reset() {
 	*x = PlaceReply{}
-	mi := &file_siege_proto_msgTypes[1]
+	mi := &file_siege_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -120,7 +652,7 @@ func (x *PlaceReply) String() string {
 func (*PlaceReply) ProtoMessage() {}
 
 func (x *PlaceReply) ProtoReflect() protoreflect.Message {
-	mi := &file_siege_proto_msgTypes[1]
+	mi := &file_siege_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -133,7 +665,7 @@ func (x *PlaceReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlaceReply.ProtoReflect.Descriptor instead.
 func (*PlaceReply) Descriptor() ([]byte, []int) {
-	return file_siege_proto_rawDescGZIP(), []int{1}
+	return file_siege_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *PlaceReply) GetId() uint64 {
@@ -166,7 +698,7 @@ type GetChunksRequest struct {
 
 func (x *GetChunksRequest) Reset() {
 	*x = GetChunksRequest{}
-	mi := &file_siege_proto_msgTypes[2]
+	mi := &file_siege_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -178,7 +710,7 @@ func (x *GetChunksRequest) String() string {
 func (*GetChunksRequest) ProtoMessage() {}
 
 func (x *GetChunksRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_siege_proto_msgTypes[2]
+	mi := &file_siege_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -191,7 +723,7 @@ func (x *GetChunksRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetChunksRequest.ProtoReflect.Descriptor instead.
 func (*GetChunksRequest) Descriptor() ([]byte, []int) {
-	return file_siege_proto_rawDescGZIP(), []int{2}
+	return file_siege_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *GetChunksRequest) GetChunks() []uint32 {
@@ -210,7 +742,7 @@ type GetChunksReply struct {
 
 func (x *GetChunksReply) Reset() {
 	*x = GetChunksReply{}
-	mi := &file_siege_proto_msgTypes[3]
+	mi := &file_siege_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -222,7 +754,7 @@ func (x *GetChunksReply) String() string {
 func (*GetChunksReply) ProtoMessage() {}
 
 func (x *GetChunksReply) ProtoReflect() protoreflect.Message {
-	mi := &file_siege_proto_msgTypes[3]
+	mi := &file_siege_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -235,7 +767,7 @@ func (x *GetChunksReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetChunksReply.ProtoReflect.Descriptor instead.
 func (*GetChunksReply) Descriptor() ([]byte, []int) {
-	return file_siege_proto_rawDescGZIP(), []int{3}
+	return file_siege_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *GetChunksReply) GetChunks() []*Chunk {
@@ -256,7 +788,7 @@ type Chunk struct {
 
 func (x *Chunk) Reset() {
 	*x = Chunk{}
-	mi := &file_siege_proto_msgTypes[4]
+	mi := &file_siege_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -268,7 +800,7 @@ func (x *Chunk) String() string {
 func (*Chunk) ProtoMessage() {}
 
 func (x *Chunk) ProtoReflect() protoreflect.Message {
-	mi := &file_siege_proto_msgTypes[4]
+	mi := &file_siege_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -281,7 +813,7 @@ func (x *Chunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Chunk.ProtoReflect.Descriptor instead.
 func (*Chunk) Descriptor() ([]byte, []int) {
-	return file_siege_proto_rawDescGZIP(), []int{4}
+	return file_siege_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Chunk) GetId() uint32 {
@@ -318,7 +850,7 @@ type Batch struct {
 
 func (x *Batch) Reset() {
 	*x = Batch{}
-	mi := &file_siege_proto_msgTypes[5]
+	mi := &file_siege_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -330,7 +862,7 @@ func (x *Batch) String() string {
 func (*Batch) ProtoMessage() {}
 
 func (x *Batch) ProtoReflect() protoreflect.Message {
-	mi := &file_siege_proto_msgTypes[5]
+	mi := &file_siege_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -343,7 +875,7 @@ func (x *Batch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Batch.ProtoReflect.Descriptor instead.
 func (*Batch) Descriptor() ([]byte, []int) {
-	return file_siege_proto_rawDescGZIP(), []int{5}
+	return file_siege_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Batch) GetNode() string {
@@ -386,7 +918,7 @@ type Section struct {
 
 func (x *Section) Reset() {
 	*x = Section{}
-	mi := &file_siege_proto_msgTypes[6]
+	mi := &file_siege_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -398,7 +930,7 @@ func (x *Section) String() string {
 func (*Section) ProtoMessage() {}
 
 func (x *Section) ProtoReflect() protoreflect.Message {
-	mi := &file_siege_proto_msgTypes[6]
+	mi := &file_siege_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -411,7 +943,7 @@ func (x *Section) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Section.ProtoReflect.Descriptor instead.
 func (*Section) Descriptor() ([]byte, []int) {
-	return file_siege_proto_rawDescGZIP(), []int{6}
+	return file_siege_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Section) GetChunk() uint32 {
@@ -446,7 +978,44 @@ var File_siege_proto protoreflect.FileDescriptor
 
 const file_siege_proto_rawDesc = "" +
 	"\n" +
-	"\vsiege.proto\x12\bsiege.v1\"f\n" +
+	"\vsiege.proto\x12\bsiege.v1\"\xbd\x01\n" +
+	"\n" +
+	"UseRequest\x12\x14\n" +
+	"\x05order\x18\x01 \x01(\tR\x05order\x12\x12\n" +
+	"\x04item\x18\x02 \x01(\tR\x04item\x12\x14\n" +
+	"\x05chunk\x18\x03 \x01(\rR\x05chunk\x12\f\n" +
+	"\x01x\x18\x04 \x01(\rR\x01x\x12\f\n" +
+	"\x01y\x18\x05 \x01(\rR\x01y\x12\f\n" +
+	"\x01r\x18\x06 \x01(\rR\x01r\x12\x12\n" +
+	"\x04team\x18\a \x01(\rR\x04team\x12\x16\n" +
+	"\x06player\x18\b \x01(\tR\x06player\x12\x19\n" +
+	"\blasts_ms\x18\t \x01(\x03R\alastsMs\"\"\n" +
+	"\bUseReply\x12\x16\n" +
+	"\x06landed\x18\x01 \x01(\bR\x06landed\"*\n" +
+	"\x10GetWalletRequest\x12\x16\n" +
+	"\x06player\x18\x01 \x01(\tR\x06player\"&\n" +
+	"\x0eGetWalletReply\x12\x14\n" +
+	"\x05coins\x18\x01 \x01(\x03R\x05coins\"x\n" +
+	"\n" +
+	"BuyRequest\x12\x16\n" +
+	"\x06player\x18\x01 \x01(\tR\x06player\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x12\n" +
+	"\x04item\x18\x03 \x01(\tR\x04item\x12\f\n" +
+	"\x01x\x18\x04 \x01(\rR\x01x\x12\f\n" +
+	"\x01y\x18\x05 \x01(\rR\x01y\x12\x12\n" +
+	"\x04team\x18\x06 \x01(\rR\x04team\"8\n" +
+	"\bBuyReply\x12\x16\n" +
+	"\x06status\x18\x01 \x01(\tR\x06status\x12\x14\n" +
+	"\x05coins\x18\x02 \x01(\x03R\x05coins\"\x13\n" +
+	"\x11GetShieldsRequest\"=\n" +
+	"\x0fGetShieldsReply\x12*\n" +
+	"\ashields\x18\x01 \x03(\v2\x10.siege.v1.ShieldR\ashields\"_\n" +
+	"\x06Shield\x12\f\n" +
+	"\x01x\x18\x01 \x01(\rR\x01x\x12\f\n" +
+	"\x01y\x18\x02 \x01(\rR\x01y\x12\f\n" +
+	"\x01r\x18\x03 \x01(\rR\x01r\x12\x12\n" +
+	"\x04team\x18\x04 \x01(\rR\x04team\x12\x17\n" +
+	"\aleft_ms\x18\x05 \x01(\x03R\x06leftMs\"f\n" +
 	"\fPlaceRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\f\n" +
 	"\x01x\x18\x02 \x01(\rR\x01x\x12\f\n" +
@@ -475,10 +1044,16 @@ const file_siege_proto_rawDesc = "" +
 	"\x05chunk\x18\x01 \x01(\rR\x05chunk\x12\x14\n" +
 	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12\x18\n" +
 	"\aupdates\x18\x03 \x01(\fR\aupdates\x12\x16\n" +
-	"\x06resync\x18\x04 \x01(\bR\x06resync2\x85\x01\n" +
+	"\x06resync\x18\x04 \x01(\bR\x06resync2\xb6\x01\n" +
 	"\x06Canvas\x128\n" +
 	"\x04Play\x12\x16.siege.v1.PlaceRequest\x1a\x14.siege.v1.PlaceReply(\x010\x01\x12A\n" +
-	"\tGetChunks\x12\x1a.siege.v1.GetChunksRequest\x1a\x18.siege.v1.GetChunksReplyB.Z,github.com/njeri-max/pixel-siege/internal/pbb\x06proto3"
+	"\tGetChunks\x12\x1a.siege.v1.GetChunksRequest\x1a\x18.siege.v1.GetChunksReply\x12/\n" +
+	"\x03Use\x12\x14.siege.v1.UseRequest\x1a\x12.siege.v1.UseReply2\xc0\x01\n" +
+	"\x04Shop\x12A\n" +
+	"\tGetWallet\x12\x1a.siege.v1.GetWalletRequest\x1a\x18.siege.v1.GetWalletReply\x12/\n" +
+	"\x03Buy\x12\x14.siege.v1.BuyRequest\x1a\x12.siege.v1.BuyReply\x12D\n" +
+	"\n" +
+	"GetShields\x12\x1b.siege.v1.GetShieldsRequest\x1a\x19.siege.v1.GetShieldsReplyB.Z,github.com/njeri-max/pixel-siege/internal/pbb\x06proto3"
 
 var (
 	file_siege_proto_rawDescOnce sync.Once
@@ -492,28 +1067,46 @@ func file_siege_proto_rawDescGZIP() []byte {
 	return file_siege_proto_rawDescData
 }
 
-var file_siege_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_siege_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_siege_proto_goTypes = []any{
-	(*PlaceRequest)(nil),     // 0: siege.v1.PlaceRequest
-	(*PlaceReply)(nil),       // 1: siege.v1.PlaceReply
-	(*GetChunksRequest)(nil), // 2: siege.v1.GetChunksRequest
-	(*GetChunksReply)(nil),   // 3: siege.v1.GetChunksReply
-	(*Chunk)(nil),            // 4: siege.v1.Chunk
-	(*Batch)(nil),            // 5: siege.v1.Batch
-	(*Section)(nil),          // 6: siege.v1.Section
+	(*UseRequest)(nil),        // 0: siege.v1.UseRequest
+	(*UseReply)(nil),          // 1: siege.v1.UseReply
+	(*GetWalletRequest)(nil),  // 2: siege.v1.GetWalletRequest
+	(*GetWalletReply)(nil),    // 3: siege.v1.GetWalletReply
+	(*BuyRequest)(nil),        // 4: siege.v1.BuyRequest
+	(*BuyReply)(nil),          // 5: siege.v1.BuyReply
+	(*GetShieldsRequest)(nil), // 6: siege.v1.GetShieldsRequest
+	(*GetShieldsReply)(nil),   // 7: siege.v1.GetShieldsReply
+	(*Shield)(nil),            // 8: siege.v1.Shield
+	(*PlaceRequest)(nil),      // 9: siege.v1.PlaceRequest
+	(*PlaceReply)(nil),        // 10: siege.v1.PlaceReply
+	(*GetChunksRequest)(nil),  // 11: siege.v1.GetChunksRequest
+	(*GetChunksReply)(nil),    // 12: siege.v1.GetChunksReply
+	(*Chunk)(nil),             // 13: siege.v1.Chunk
+	(*Batch)(nil),             // 14: siege.v1.Batch
+	(*Section)(nil),           // 15: siege.v1.Section
 }
 var file_siege_proto_depIdxs = []int32{
-	4, // 0: siege.v1.GetChunksReply.chunks:type_name -> siege.v1.Chunk
-	6, // 1: siege.v1.Batch.sections:type_name -> siege.v1.Section
-	0, // 2: siege.v1.Canvas.Play:input_type -> siege.v1.PlaceRequest
-	2, // 3: siege.v1.Canvas.GetChunks:input_type -> siege.v1.GetChunksRequest
-	1, // 4: siege.v1.Canvas.Play:output_type -> siege.v1.PlaceReply
-	3, // 5: siege.v1.Canvas.GetChunks:output_type -> siege.v1.GetChunksReply
-	4, // [4:6] is the sub-list for method output_type
-	2, // [2:4] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	8,  // 0: siege.v1.GetShieldsReply.shields:type_name -> siege.v1.Shield
+	13, // 1: siege.v1.GetChunksReply.chunks:type_name -> siege.v1.Chunk
+	15, // 2: siege.v1.Batch.sections:type_name -> siege.v1.Section
+	9,  // 3: siege.v1.Canvas.Play:input_type -> siege.v1.PlaceRequest
+	11, // 4: siege.v1.Canvas.GetChunks:input_type -> siege.v1.GetChunksRequest
+	0,  // 5: siege.v1.Canvas.Use:input_type -> siege.v1.UseRequest
+	2,  // 6: siege.v1.Shop.GetWallet:input_type -> siege.v1.GetWalletRequest
+	4,  // 7: siege.v1.Shop.Buy:input_type -> siege.v1.BuyRequest
+	6,  // 8: siege.v1.Shop.GetShields:input_type -> siege.v1.GetShieldsRequest
+	10, // 9: siege.v1.Canvas.Play:output_type -> siege.v1.PlaceReply
+	12, // 10: siege.v1.Canvas.GetChunks:output_type -> siege.v1.GetChunksReply
+	1,  // 11: siege.v1.Canvas.Use:output_type -> siege.v1.UseReply
+	3,  // 12: siege.v1.Shop.GetWallet:output_type -> siege.v1.GetWalletReply
+	5,  // 13: siege.v1.Shop.Buy:output_type -> siege.v1.BuyReply
+	7,  // 14: siege.v1.Shop.GetShields:output_type -> siege.v1.GetShieldsReply
+	9,  // [9:15] is the sub-list for method output_type
+	3,  // [3:9] is the sub-list for method input_type
+	3,  // [3:3] is the sub-list for extension type_name
+	3,  // [3:3] is the sub-list for extension extendee
+	0,  // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_siege_proto_init() }
@@ -527,9 +1120,9 @@ func file_siege_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_siege_proto_rawDesc), len(file_siege_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   7,
+			NumMessages:   16,
 			NumExtensions: 0,
-			NumServices:   1,
+			NumServices:   2,
 		},
 		GoTypes:           file_siege_proto_goTypes,
 		DependencyIndexes: file_siege_proto_depIdxs,

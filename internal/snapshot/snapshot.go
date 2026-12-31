@@ -33,48 +33,61 @@ type Store interface {
 type Chunk struct {
 	Seq    uint64 // how much of the log it includes
 	Epoch  uint64 // the newest claim on the chunk up to that point
+	Extra  []byte // whatever else the log says about the chunk, such as shields
 	Pixels []byte
 }
 
-// Version 1 had no epoch. Old snapshots are still read, as epoch 0.
-const version = 2
+// Old versions are still read: 1 had no epoch and 2 had nothing extra.
+const (
+	version  = 3
+	maxExtra = 32 << 20
+)
 
-// Encode packs a chunk as: version, seq, epoch, checksum, gzipped pixels.
+// Encode packs a chunk as: version, seq, epoch, length of extra, checksum, and
+// then extra and pixels, gzipped together.
 func Encode(c Chunk) []byte {
-	b := bytes.NewBuffer([]byte{version})
-	b.Write(binary.BigEndian.AppendUint64(nil, c.Seq))
-	b.Write(binary.BigEndian.AppendUint64(nil, c.Epoch))
-	b.Write(binary.BigEndian.AppendUint32(nil, checksum(b.Bytes()[1:], c.Pixels)))
-	gz := gzip.NewWriter(b)
-	gz.Write(c.Pixels)
+	b := []byte{version}
+	b = binary.BigEndian.AppendUint64(b, c.Seq)
+	b = binary.BigEndian.AppendUint64(b, c.Epoch)
+	b = binary.BigEndian.AppendUint32(b, uint32(len(c.Extra)))
+	body := append(bytes.Clone(c.Extra), c.Pixels...)
+	b = binary.BigEndian.AppendUint32(b, checksum(b[1:], body))
+	buf := bytes.NewBuffer(b)
+	gz := gzip.NewWriter(buf)
+	gz.Write(body)
 	gz.Close()
-	return b.Bytes()
+	return buf.Bytes()
 }
 
 // Decode unpacks a chunk of exactly size pixels.
 func Decode(data []byte, size int) (Chunk, error) {
-	numbers := 16 // bytes of seq and epoch
-	if len(data) > 0 && data[0] == 1 {
-		numbers = 8
-	} else if len(data) == 0 || data[0] != version {
+	if len(data) == 0 || data[0] < 1 || data[0] > version {
 		return Chunk{}, ErrCorrupt
 	}
+	numbers := []int{8, 16, 20}[data[0]-1] // bytes before the checksum
 	if len(data) < 1+numbers+4 {
 		return Chunk{}, ErrCorrupt
 	}
 	header, rest := data[1:1+numbers], data[1+numbers:]
 	c := Chunk{Seq: binary.BigEndian.Uint64(header)}
-	if numbers == 16 {
+	extra := 0
+	if data[0] >= 2 {
 		c.Epoch = binary.BigEndian.Uint64(header[8:])
+	}
+	if data[0] >= 3 {
+		if extra = int(binary.BigEndian.Uint32(header[16:])); extra > maxExtra {
+			return Chunk{}, ErrCorrupt
+		}
 	}
 	gz, err := gzip.NewReader(bytes.NewReader(rest[4:]))
 	if err != nil {
 		return Chunk{}, ErrCorrupt
 	}
-	c.Pixels, err = io.ReadAll(io.LimitReader(gz, int64(size)+1))
-	if err != nil || len(c.Pixels) != size || checksum(header, c.Pixels) != binary.BigEndian.Uint32(rest) {
+	body, err := io.ReadAll(io.LimitReader(gz, int64(extra+size)+1))
+	if err != nil || len(body) != extra+size || checksum(header, body) != binary.BigEndian.Uint32(rest) {
 		return Chunk{}, ErrCorrupt
 	}
+	c.Extra, c.Pixels = body[:extra], body[extra:]
 	return c, nil
 }
 

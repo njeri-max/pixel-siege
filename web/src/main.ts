@@ -101,9 +101,10 @@ const net = new Net({
   },
   pixel: setPixel,
   acked: (id) => { inflight.delete(id); },
-  rejected(id) {
+  rejected(id, msg) {
     const p = inflight.get(id);
     inflight.delete(id);
+    if (msg.includes("shield")) hint("Another team has a shield there.", 2500);
     if (p && px[p.y * SIZE + p.x] === p.now) setPixel(p.x, p.y, p.was);
   },
   ink(left, id) {
@@ -132,8 +133,9 @@ async function whoAmI(): Promise<void> {
     const res = await fetch("/api/me");
     if (res.status === 401) { setPlaying(false); return; }
     if (!res.ok) throw new Error(`me: HTTP ${res.status}`);
-    const me: { name: string; today: number; rank: number } = await res.json();
+    const me: { name: string; today: number; rank: number; coins?: number } = await res.json();
     setPlaying(true);
+    if (me.coins !== undefined) { coins = me.coins; showShop(); }
     $("mine").textContent = me.rank ? `You're #${me.rank} today with ${me.today.toLocaleString()}` : `Paint something, ${me.name}!`;
   } catch (e) { console.warn(e); }
 }
@@ -174,10 +176,112 @@ async function showTop() {
   } catch (e) { console.warn(e); }
 }
 $("when").onclick = () => { ever = !ever; $("when").textContent = ever ? "All time" : "Today"; showTop(); };
-function refresh() { if (!document.hidden) { showTop(); whoAmI(); } }
+// --- Shop ---
+type Shield = { x: number; y: number; r: number; team: number; left: number; until: number };
+const HINT = $("hint").textContent!;
+const shopButtons = [...document.querySelectorAll<HTMLButtonElement>("#shop button")];
+let coins = 0, items: Record<string, { price: number; radius: number }> = {}, shields: Shield[] = [];
+let holding: string | null = null; // bought with the next click on the canvas
+let blast: { x: number; y: number; r: number; at: number; color: string } | null = null;
+
+function showShop() {
+  $("coins").textContent = `🪙 ${coins.toLocaleString()} coins`;
+  for (const b of shopButtons) {
+    const item = items[b.dataset.item!];
+    b.querySelector("b")!.textContent = item ? String(item.price) : "";
+    b.disabled = !item || coins < item.price;
+    b.title = b.disabled ? "Every 10 pixels you paint earn a coin" : "";
+    b.setAttribute("aria-pressed", String(holding === b.dataset.item));
+  }
+}
+let hintTimer = 0;
+function hint(text: string, forMs = 0) {
+  $("hint").textContent = text;
+  clearTimeout(hintTimer);
+  if (forMs) hintTimer = window.setTimeout(() => { $("hint").textContent = HINT; }, forMs);
+}
+function hold(item: string | null) {
+  holding = item;
+  hint(item ? `Click the canvas to place your ${item}. Esc to keep your coins.` : HINT);
+  dirty = true;
+  showShop();
+}
+for (const b of shopButtons) b.onclick = () => { hold(holding === b.dataset.item ? null : b.dataset.item!); board.focus(); };
+addEventListener("keydown", (e) => { if (e.key === "Escape" && holding) hold(null); });
+
+async function readShop() {
+  try {
+    const res = await fetch("/api/shop");
+    if (!res.ok) return;
+    const shop: { open: boolean; items: typeof items; shields: Shield[] } = await res.json();
+    $("shop").hidden = !shop.open;
+    items = shop.items;
+    shields = shop.shields.map((s) => ({ ...s, until: performance.now() + s.left }));
+    dirty = true;
+    showShop();
+  } catch (e) { console.warn(e); }
+}
+
+async function buy(item: string, x: number, y: number) {
+  hold(null);
+  // The same id goes with every attempt. If a reply gets lost, asking again can
+  // never charge us twice.
+  const id = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const body = JSON.stringify({ id, item, x, y, team });
+  const r = items[item].radius, color = COLORS[team];
+  hint(`Sending your ${item}…`);
+  for (let i = 0; i < 12; i++) {
+    let res: Response | null = null;
+    try { res = await fetch("/api/buy", { method: "POST", headers: { "Content-Type": "application/json" }, body }); } catch { /* try again */ }
+    if (res?.ok) {
+      const got: { status: string; coins: number } = await res.json();
+      coins = got.coins;
+      showShop();
+      if (got.status === "done") {
+        if (item === "bomb") blast = { x, y, r, at: performance.now(), color };
+        hint(item === "bomb" ? "Boom!" : "Shield up for a minute!", 3000);
+        dirty = true;
+        readShop();
+        return;
+      }
+      if (got.status === "refunded") { hint(`Your ${item} bounced off a shield. You got your coins back.`, 5000); return; }
+      hint(`Still sending your ${item}…`); // pending: ask again
+    } else if (res && res.status < 500 && res.status !== 429) {
+      hint((await res.text()).trim(), 5000);
+      return;
+    }
+    await new Promise((ok) => setTimeout(ok, 1000 + Math.random() * 500));
+  }
+  hint(`Your ${item} is on its way. If it can't land, you get your coins back.`, 8000);
+}
+
+function drawShop(left: number, top: number, z: number, now: number) {
+  const ring = (x: number, y: number, r: number, color: string, alpha: number, fill: boolean) => {
+    ctx.beginPath();
+    ctx.arc(left + (x + 0.5) * z, top + (y + 0.5) * z, (r + 0.5) * z, 0, Math.PI * 2);
+    ctx.globalAlpha = alpha;
+    if (fill) { ctx.fillStyle = color; ctx.globalAlpha = alpha * 0.2; ctx.fill(); ctx.globalAlpha = alpha; }
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  };
+  shields = shields.filter((s) => s.until > now);
+  for (const s of shields) ring(s.x, s.y, s.r, COLORS[s.team], Math.min(1, 0.35 + (s.until - now) / 20000), true);
+  if (holding && mouse && items[holding]) ring(mouse.x, mouse.y, items[holding].radius, COLORS[team], 0.9, true);
+  if (blast) {
+    const t = (now - blast.at) / 500;
+    if (t < 1) ring(blast.x, blast.y, blast.r * (0.5 + t), blast.color, 1 - t, true); else blast = null;
+  }
+  return shields.length > 0 || blast !== null; // still changing, so draw again
+}
+let mouse: { x: number; y: number } | null = null;
+readShop();
+
+function refresh() { if (!document.hidden) { showTop(); whoAmI(); readShop(); } }
 refresh();
 document.addEventListener("visibilitychange", refresh); // you may have joined in another tab
-setInterval(() => { if (!document.hidden) { showTop(); if (playing) whoAmI(); } }, 3000);
+setInterval(() => { if (!document.hidden) { showTop(); readShop(); if (playing) whoAmI(); } }, 3000);
 
 let nextId = 0;
 function paint(x: number, y: number) {
@@ -247,10 +351,16 @@ board.oncontextmenu = (e) => e.preventDefault();
 board.onpointerdown = (e) => {
   board.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (holding && !space && e.button === 0 && pointers.size === 1) {
+    const p = toWorld(e.clientX, e.clientY);
+    if (p.x >= 0 && p.y >= 0 && p.x < SIZE && p.y < SIZE) buy(holding, p.x, p.y);
+    return;
+  }
   mode = space || e.button !== 0 || pointers.size > 1 ? "pan" : "paint";
   if (mode === "paint") { const p = toWorld(e.clientX, e.clientY); paint(p.x, p.y); }
 };
 board.onpointermove = (e) => {
+  if (holding) { mouse = toWorld(e.clientX, e.clientY); dirty = true; }
   const from = pointers.get(e.pointerId);
   if (!from) return;
   const to = { x: e.clientX, y: e.clientY };
@@ -285,7 +395,7 @@ map.onclick = (e) => {
 };
 
 // --- Drawing ---
-function draw() {
+function draw(now: number) {
   const d = dpr(), z = view.zoom;
   const left = innerWidth / 2 - view.x * z, top = innerHeight / 2 - view.y * z;
   ctx.setTransform(d, 0, 0, d, 0, 0);
@@ -307,6 +417,7 @@ function draw() {
     }
     ctx.stroke();
   }
+  if (drawShop(left, top, z, now)) dirty = true;
   mapCtx.drawImage(world, 0, 0, map.width, map.height);
   const s = map.width / SIZE;
   mapCtx.strokeStyle = "#fff4e6";
@@ -327,7 +438,7 @@ function frame(now: number) {
   $("inkbar").style.width = `${(ink / INK_MAX) * 100}%`;
   $("inktext").textContent = `Ink ${Math.floor(ink)}`;
   $("ink").classList.toggle("dry", ink < 1);
-  if (dirty) { dirty = false; draw(); }
+  if (dirty) { dirty = false; draw(now); }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

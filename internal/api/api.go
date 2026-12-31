@@ -22,6 +22,7 @@ import (
 	"github.com/njeri-max/pixel-siege/internal/canvas"
 	"github.com/njeri-max/pixel-siege/internal/hub"
 	"github.com/njeri-max/pixel-siege/internal/limit"
+	"github.com/njeri-max/pixel-siege/internal/pb"
 	"github.com/njeri-max/pixel-siege/internal/scores"
 )
 
@@ -63,14 +64,16 @@ type Server struct {
 	Auth   *auth.Signer
 	Limits limit.Limiter
 	Ink    limit.Bucket
-	Scores Scores // nil when nobody is counting
-	WebDir string // built frontend; empty disables static files
+	Scores Scores        // nil when nobody is counting
+	Shop   pb.ShopClient // nil when there is no shop
+	WebDir string        // built frontend; empty disables static files
 	// BehindProxy means only our own balancer can reach us, so the address it
 	// reports can be believed. Otherwise anyone could make one up.
 	BehindProxy bool
 
 	canvases cache.Latest[picture]
 	tables   cache.Stale[scores.Table]
+	shops    cache.Stale[shopWindow]
 }
 
 // picture is the whole canvas, compressed once for everyone who gets it.
@@ -103,6 +106,7 @@ func (r Reply) message() hub.Message {
 func (s *Server) Handler() http.Handler {
 	s.canvases.Load, s.canvases.Timeout = s.loadCanvas, 5*time.Second
 	s.tables.Load, s.tables.Timeout, s.tables.Fresh, s.tables.TooOld = s.loadTable, 2*time.Second, time.Second, 5*time.Second
+	s.shops.Load, s.shops.Timeout, s.shops.Fresh, s.shops.TooOld = s.loadShop, 2*time.Second, 500*time.Millisecond, 2*time.Second
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
 	mux.HandleFunc("GET /readyz", s.whenReady(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ready") }))
@@ -110,6 +114,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/join", s.join)
 	mux.HandleFunc("GET /api/me", s.me)
 	mux.HandleFunc("GET /api/scores", s.getScores)
+	mux.HandleFunc("GET /api/shop", s.getShop)
+	mux.HandleFunc("POST /api/buy", s.buy)
 	mux.HandleFunc("GET /ws", s.whenReady(s.socket))
 	if s.WebDir != "" {
 		mux.Handle("GET /", static(s.WebDir))
@@ -269,7 +275,15 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	reply := struct {
 		auth.Player
 		scores.Mine
+		Coins *int64 `json:"coins,omitempty"` // missing while the shop is closed
 	}{Player: p}
+	if s.Shop != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+		defer cancel()
+		if w, err := s.Shop.GetWallet(ctx, &pb.GetWalletRequest{Player: p.ID}); err == nil {
+			reply.Coins = &w.Coins
+		}
+	}
 	if s.Scores != nil {
 		var err error
 		if reply.Mine, err = s.Scores.Mine(r.Context(), p.ID); err != nil {

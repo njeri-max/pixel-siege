@@ -49,6 +49,9 @@ func New() *Canvas { return &Canvas{} }
 // ChunkOf maps an in-bounds pixel to its chunk.
 func ChunkOf(x, y int) int { return (y/ChunkSize)*PerSide + x/ChunkSize }
 
+// Corner returns the top left pixel of a chunk.
+func Corner(id int) (x, y int) { return (id % PerSide) * ChunkSize, (id / PerSide) * ChunkSize }
+
 func offset(x, y int) int { return (y%ChunkSize)*ChunkSize + x%ChunkSize }
 
 // Validate reports whether a pixel may be written to the log.
@@ -82,6 +85,31 @@ func (c *Canvas) Apply(ev Event, commit func(Event)) {
 	ch.px[offset(ev.X, ev.Y)] = ev.Team
 	if commit != nil {
 		commit(ev)
+	}
+}
+
+// Point is a position on the canvas.
+type Point struct{ X, Y int }
+
+// ApplyMany moves a chunk forward by one event that paints several pixels, all of
+// which must be inside it.
+func (c *Canvas) ApplyMany(ev Event, points []Point, commit func(Event)) {
+	ch := &c.chunks[ev.Chunk]
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	if ev.Seq <= ch.seq {
+		return
+	}
+	ch.seq = ev.Seq
+	for _, p := range points {
+		if ch.px[offset(p.X, p.Y)] == ev.Team {
+			continue
+		}
+		ch.px[offset(p.X, p.Y)] = ev.Team
+		if commit != nil {
+			ev.X, ev.Y = p.X, p.Y
+			commit(ev)
+		}
 	}
 }
 
@@ -125,7 +153,7 @@ func (c *Canvas) Snapshot() []byte {
 
 // Blit copies one chunk's pixels into its place in a full row-major world.
 func Blit(world []byte, id int, px []byte) {
-	x0, y0 := (id%PerSide)*ChunkSize, (id/PerSide)*ChunkSize
+	x0, y0 := Corner(id)
 	for row := range ChunkSize {
 		copy(world[(y0+row)*Size+x0:], px[row*ChunkSize:(row+1)*ChunkSize])
 	}

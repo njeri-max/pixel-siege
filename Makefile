@@ -3,6 +3,7 @@ COMPOSE = docker-compose -f deploy/compose.yml
 export CANVAS GATEWAY TOKEN_KEY
 export S3_ACCESS_KEY ?= siege
 export S3_SECRET_KEY ?= siege-local-only
+export POSTGRES_PASSWORD ?= siege-local-only
 
 # Make runs this by itself when there is no .env yet.
 .env:
@@ -15,8 +16,8 @@ up:                 ## the full system in containers
 	$(COMPOSE) up -d --build --remove-orphans
 down:               ## stop everything, keeping the data
 	$(COMPOSE) down
-infra:              ## only the event log, storage, redis and etcd
-	$(COMPOSE) up -d --wait redpanda storage redis etcd
+infra:              ## only the event log, storage, redis, postgres and etcd
+	$(COMPOSE) up -d --wait redpanda storage redis postgres etcd
 web:
 	cd web && npm ci && npm run build
 bots:
