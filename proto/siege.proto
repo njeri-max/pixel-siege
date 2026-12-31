@@ -1,0 +1,41 @@
+syntax = "proto3";
+package siege.v1;
+option go_package = "github.com/njeri-max/pixel-siege/internal/pb";
+
+// Canvas is served by the nodes that own chunks and called by the gateways.
+service Canvas {
+  // Play carries many players' pixels over one long-lived stream. Replies may
+  // come back in a different order, so they are matched by id.
+  rpc Play(stream PlaceRequest) returns (stream PlaceReply);
+  rpc GetChunks(GetChunksRequest) returns (GetChunksReply);
+}
+
+message PlaceRequest {
+  uint64 id = 1;
+  uint32 x = 2;
+  uint32 y = 3;
+  uint32 team = 4;
+}
+
+message PlaceReply {
+  uint64 id = 1;
+  uint64 seq = 2;   // set when the pixel was saved
+  string error = 3; // set when it was not
+}
+
+message GetChunksRequest { repeated uint32 chunks = 1; }
+message GetChunksReply { repeated Chunk chunks = 1; }
+
+message Chunk {
+  uint32 id = 1;
+  uint64 seq = 2;
+  bytes pixels = 3;
+}
+
+// Batch is what a node broadcasts to the gateways, many times a second.
+message Batch {
+  string node = 1;
+  string boot = 2;  // changes every time the node starts
+  uint64 number = 3; // goes up by one per batch, so a gap means one was missed
+  bytes updates = 4; // 5 bytes per pixel, exactly as browsers receive them
+}

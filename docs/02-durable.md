@@ -1,93 +1,54 @@
-# 2. Durable
+# 2. It remembers
 
-In milestone 1 a restart erased the world. Now every pixel is stored before it is
-acknowledged, and a crashed server rebuilds itself.
+In step 1 a restart wiped the canvas. Now a pixel is saved before the game says "got it", and a server that crashes puts itself back together.
 
-```
-place --> event log --> server reads it back --> canvas in memory --> players
-              |                                        |
-              |                                        +-- every 10 s --> snapshots
-              +------------- replay after a crash <---------- start from ---+
-```
+## What I had to figure out
 
-## Ideas in this version
+**What's the real canvas?** Not the one in memory. The real thing is a list of every pixel ever painted, in order, kept in Redpanda (it speaks the same language as Kafka). The canvas in memory is just what you get when you play that list from the start. ([world.go](../internal/world/world.go))
 
-**The log is the truth.** Redpanda, a Kafka-compatible event log, keeps every pixel
-ever placed, in order. The canvas in memory is only a *view* of that log. The server
-never paints its own canvas directly: it appends a pixel, then paints when it reads
-that pixel back. Normal play and crash recovery are therefore the same code, so
-recovery is exercised constantly instead of only on bad days.
-See [world.go](../internal/world/world.go).
+The part I like: the server never paints its own canvas directly. It adds a pixel to the list, then paints when it reads that pixel back. So normal play and crash recovery are the same code, and recovery gets tested every second of every day.
 
-**When to say yes.** The server acknowledges a pixel only after Redpanda has flushed it
-to disk (`fsync`). That was not true at first. The Redpanda image is set up for speed: it
-skips the flush and acknowledges writes that are still in memory. Nothing looked wrong
-until the crash test killed the broker, and the server stopped with *"consumed to offset
-37 but was reset to offset 36"*. The broker had forgotten a pixel it had already
-delivered. The [Compose file](../deploy/compose.yml) now turns both shortcuts off. The
-lesson: "saved" depends on configuration, and only breaking things shows what you have.
+**Replaying everything gets slower every day.** So every 10 seconds the changed chunks are saved as snapshots, along with how far through the list they were. After a crash you load the snapshot and replay only what came after. If a snapshot is damaged, that chunk just replays from the beginning. ([snapshot.go](../internal/snapshot/snapshot.go))
 
-**An error means "unknown".** If the connection drops after the log stored a pixel
-but before it replied, the player sees an error for a pixel that was saved. No
-network protocol can remove this case. Here it is harmless, because the pixel
-appears when the server reads the log. For purchases in milestone 6 it would not be.
+**Waiting for the disk is slow.** One pixel at a time would make a brush stroke crawl. So you can have 64 pixels on their way at once, and pixels that arrive close together share one trip to the disk.
 
-**One partition per chunk.** A log is ordered only within a partition. Giving each of
-the 64 chunks its own keeps order where it matters, and lets milestone 3 hand
-different chunks to different servers.
+**An error doesn't mean it failed.** If the connection drops right after a pixel is saved, you see an error for something that worked. There's no way around that on a network. For pixels it doesn't matter, because it shows up anyway. For money it would matter a lot, so this comes back when I build the shop.
 
-**Snapshots.** Replaying the whole war gets slower every day. Changed chunks are saved
-to object storage every 10 seconds with their log position, so recovery replays only
-what came after. Snapshots are a shortcut, not the truth: a damaged one fails its
-checksum and that chunk replays from the start.
-See [snapshot.go](../internal/snapshot/snapshot.go).
+## The bug I'm glad I caught
 
-**Idempotent replay.** Each event has a sequence number and a chunk ignores numbers it
-has already seen, so reading an event twice changes nothing.
+I had everything set up to save to disk before confirming. Or so I thought. Then the crash test killed Redpanda, and the server stopped with this:
 
-**Pipelining and group commit.** Waiting for the disk after every pixel would make a
-brush stroke crawl. Up to 64 pixels per player can be in flight, and pixels arriving
-within 2 ms share one disk write.
+> consumed to offset 37 but was reset to offset 36
 
-**Refusing to guess.** If a snapshot is ahead of the log, someone has mixed data from
-two worlds. The server stops with a clear error rather than quietly losing pixels.
+Redpanda had forgotten a pixel it had already handed out. It turns out the image comes set up for speed: it says "saved" while the data is still in memory. Nothing looks wrong until something crashes. Both shortcuts are now switched off in the [Compose file](../deploy/compose.yml), and four more crashes in a row lost nothing.
 
-## Measured
+"Saved" means whatever the settings say it means. Now I check.
 
-On an 8 GB Apple silicon laptop, with bots and all services on the same machine:
+## How it did
 
-| Test | Result |
+These numbers are from when there was still a single server:
+
+| | |
 |---|---|
-| Kill the server 3 times under load | 7,493 acknowledged pixels, 0 lost |
-| Kill the event log under load, 4 runs | 5,777 to 5,935 acknowledged per run, 0 lost |
-| Server back after a kill | about 0.07 s, replaying up to 2,498 events |
-| 200 bots, 10 pixels a second each, 20 s | 1,983 pixels a second, p50 4.7 ms, p99 171 ms |
-| Memory for all three containers | about 315 MB |
+| Killed the server 3 times while painting | 0 of 7,493 saved pixels lost |
+| Killed Redpanda while painting, 4 runs | 0 lost, 5,777 to 5,935 saved each run |
+| Back up after a crash | about 0.07 seconds |
+| 200 bots | 1,983 pixels a second, half within 4.7 ms, 99% within 171 ms |
 
-Milestone 1 managed a p99 of 1.2 ms under the same load. The difference is the price of
-durability, plus running in containers. The two setups differ in both ways, so this does
-not separate them.
+Slower than step 1, where 99% took 1.2 ms. Part of that is the price of really saving things, and part is running in containers. I changed both at once, so I can't say how much is which.
 
 ## Try it
 
-```sh
-make up      # open http://127.0.0.1:8080 and paint
-docker kill pixel-siege-server-1 && docker start pixel-siege-server-1
-```
-
-Your painting is still there. To look at the truth itself:
+`make up`, paint something, then look at the list yourself:
 
 ```sh
 docker exec pixel-siege-redpanda-1 rpk topic consume pixels -n 5
 ```
 
-`make crash` does this under load and counts lost pixels.
+Those are the first five pixels ever painted on your canvas.
 
-## Known gaps
+## Still missing
 
-- One server still does everything, so players wait while it restarts (milestones 3
-  and 4).
-- There is one Redpanda broker, so losing its disk loses the world. Production would
-  run three and keep a copy of each record on all of them.
-- The crash test kills processes, not the machine's power, so it does not prove the
-  disk itself keeps its promises.
+- One server does everything. [Step 3](03-scaled-out.md) splits it up.
+- There's only one Redpanda, so if its disk dies, the canvas goes with it. In real life you'd run three.
+- I kill programs, not the power. That doesn't prove the disk itself is honest.

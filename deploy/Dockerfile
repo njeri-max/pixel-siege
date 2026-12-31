@@ -11,9 +11,8 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd/ cmd/
 COPY internal/ internal/
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /server ./cmd/server
+RUN mkdir /out && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/gateway ./cmd/canvas
 
 FROM gcr.io/distroless/static-debian12:nonroot
-COPY --from=go /server /server
+COPY --from=go /out/ /bin/
 COPY --from=web /src/dist /web
-ENTRYPOINT ["/server", "-web", "/web"]

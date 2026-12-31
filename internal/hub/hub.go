@@ -2,10 +2,8 @@
 package hub
 
 import (
-	"context"
 	"encoding/binary"
 	"sync"
-	"time"
 
 	"github.com/njeri-max/pixel-siege/internal/canvas"
 )
@@ -32,16 +30,40 @@ func (c *Client) Send(m Message) {
 	select {
 	case c.Out <- m:
 	default:
-		c.once.Do(func() { close(c.Done) })
+		c.drop()
 	}
+}
+
+func (c *Client) drop() { c.once.Do(func() { close(c.Done) }) }
+
+// Batch collects pixel updates so they can be sent together. Batching turns
+// "pixels x players" small writes a second into "ticks x players" larger ones.
+type Batch struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+// Add queues an update. It never waits for the network.
+func (b *Batch) Add(e canvas.Event) {
+	b.mu.Lock()
+	b.buf = binary.BigEndian.AppendUint16(b.buf, uint16(e.X))
+	b.buf = binary.BigEndian.AppendUint16(b.buf, uint16(e.Y))
+	b.buf = append(b.buf, e.Team)
+	b.mu.Unlock()
+}
+
+// Take returns everything added since the last call, or nil.
+func (b *Batch) Take() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := b.buf
+	b.buf = nil
+	return out
 }
 
 type Hub struct {
 	mu      sync.RWMutex
 	clients map[*Client]struct{}
-
-	pmu     sync.Mutex
-	pending []byte
 }
 
 func New() *Hub { return &Hub{clients: map[*Client]struct{}{}} }
@@ -66,15 +88,6 @@ func (h *Hub) Online() int {
 	return len(h.clients)
 }
 
-// Publish adds an event to the next batch. It never waits for the network.
-func (h *Hub) Publish(e canvas.Event) {
-	h.pmu.Lock()
-	h.pending = binary.BigEndian.AppendUint16(h.pending, uint16(e.X))
-	h.pending = binary.BigEndian.AppendUint16(h.pending, uint16(e.Y))
-	h.pending = append(h.pending, e.Team)
-	h.pmu.Unlock()
-}
-
 func (h *Hub) Broadcast(m Message) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -83,28 +96,12 @@ func (h *Hub) Broadcast(m Message) {
 	}
 }
 
-// Flush sends everything published since the last flush as a single frame.
-func (h *Hub) Flush() {
-	h.pmu.Lock()
-	batch := h.pending
-	h.pending = nil
-	h.pmu.Unlock()
-	if len(batch) > 0 {
-		h.Broadcast(Message{Binary: true, Data: batch})
-	}
-}
-
-// Run flushes on an interval until ctx ends. Batching turns "pixels x players"
-// small writes per second into "ticks x players" larger ones.
-func (h *Hub) Run(ctx context.Context, every time.Duration) {
-	t := time.NewTicker(every)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			h.Flush()
-		}
+// DropAll disconnects everyone. Their browsers rejoin with a fresh canvas, which
+// is how players recover after this server has missed an update.
+func (h *Hub) DropAll() {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.clients {
+		c.drop()
 	}
 }

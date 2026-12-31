@@ -36,9 +36,9 @@ func contract(t *testing.T, l Log) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	const n = 50
-	acks := make(chan error, 2*n)
+	acks := make(chan error, 3*n)
 	for i := range n {
-		for _, p := range []int{1, 3} {
+		for _, p := range []int{1, 2, 3} { // partition 2 is written but never read
 			l.Append(p, fmt.Appendf(nil, "%d-%d", p, i), func(off int64, err error) {
 				if err == nil && off != int64(i) {
 					err = fmt.Errorf("partition %d record %d got offset %d", p, i, off)
@@ -47,7 +47,7 @@ func contract(t *testing.T, l Log) {
 			})
 		}
 	}
-	for range 2 * n {
+	for range 3 * n {
 		if err := <-acks; err != nil {
 			t.Fatal(err)
 		}
@@ -57,7 +57,7 @@ func contract(t *testing.T, l Log) {
 		t.Fatalf("bounds %v %v %v", start, end, err)
 	}
 
-	next := []int64{0, 10, 0, 0} // partition 1 resumes from offset 10
+	next := []int64{0, 10, -1, 0} // partition 1 resumes from offset 10
 	left := 2*n - 10
 	tctx, stop := context.WithCancel(ctx)
 	defer stop()

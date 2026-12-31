@@ -2,15 +2,15 @@ COMPOSE = docker-compose -f deploy/compose.yml
 export S3_ACCESS_KEY ?= siege
 export S3_SECRET_KEY ?= siege-local-only
 
-.PHONY: run up down infra bots test crash web
+.PHONY: proto run up down infra bots test crash web
 run: web            ## play without Docker; the canvas is lost on exit
-	go run ./cmd/server
+	go run ./cmd/solo
 up:                 ## the full system in containers
-	$(COMPOSE) up -d --build
+	$(COMPOSE) up -d --build --remove-orphans
 down:               ## stop everything, keeping the data
 	$(COMPOSE) down
-infra:              ## only the event log and storage
-	$(COMPOSE) up -d --wait redpanda storage
+infra:              ## only the event log, storage and redis
+	$(COMPOSE) up -d --wait redpanda storage redis
 web:
 	cd web && npm ci && npm run build
 bots:
@@ -19,3 +19,6 @@ test:
 	go vet ./... && go test -race ./...
 crash: infra        ## kill things mid-game and count lost pixels
 	go test -tags integration -count=1 -v ./test
+proto:              ## regenerate internal/pb (needs protoc)
+	GOBIN=$(CURDIR)/bin go install google.golang.org/protobuf/cmd/protoc-gen-go google.golang.org/grpc/cmd/protoc-gen-go-grpc
+	PATH=$(CURDIR)/bin:$$PATH protoc -I proto --go_out=. --go_opt=module=github.com/njeri-max/pixel-siege --go-grpc_out=. --go-grpc_opt=module=github.com/njeri-max/pixel-siege proto/siege.proto

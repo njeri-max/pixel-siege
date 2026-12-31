@@ -14,7 +14,6 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/njeri-max/pixel-siege/internal/hub"
-	"github.com/njeri-max/pixel-siege/internal/world"
 )
 
 const (
@@ -24,8 +23,18 @@ const (
 	pingEvery    = 20 * time.Second
 )
 
+// Backend is whatever holds the canvas: one local world, or a cluster of nodes.
+type Backend interface {
+	// Ready reports whether players can be let in.
+	Ready() bool
+	// Place saves a pixel. done is called once, possibly later, and must not block.
+	Place(x, y int, team uint8, done func(seq uint64, err error))
+	// Snapshot returns the whole canvas in row-major order, one byte per pixel.
+	Snapshot(ctx context.Context) ([]byte, error)
+}
+
 type Server struct {
-	World  *world.World
+	World  Backend
 	Hub    *hub.Hub
 	WebDir string // built frontend; empty disables static files
 }
@@ -79,10 +88,16 @@ func (s *Server) whenReady(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) getCanvas(w http.ResponseWriter, r *http.Request) {
+	snap, err := s.World.Snapshot(r.Context())
+	if err != nil {
+		slog.Warn("canvas not available", "err", err)
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "part of the canvas is offline, try again", http.StatusServiceUnavailable)
+		return
+	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Vary", "Accept-Encoding")
-	snap := s.World.Canvas.Snapshot()
 	if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
 		w.Write(snap)
 		return
@@ -160,8 +175,7 @@ func writeLoop(ctx context.Context, conn *websocket.Conn, c *hub.Client) {
 		case <-ctx.Done():
 			return
 		case <-c.Done:
-			slog.Info("dropping slow client")
-			conn.Close(websocket.StatusPolicyViolation, "too slow, reconnect")
+			conn.Close(websocket.StatusTryAgainLater, "fell behind, reconnect for a fresh canvas")
 			return
 		case <-ping.C:
 			if err := withTimeout(ctx, conn.Ping); err != nil {
@@ -188,16 +202,5 @@ func withTimeout(ctx context.Context, f func(context.Context) error) error {
 	return f(ctx)
 }
 
-// AnnounceOnline tells everyone how many players are connected.
-func (s *Server) AnnounceOnline(ctx context.Context, every time.Duration) {
-	t := time.NewTicker(every)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			s.Hub.Broadcast(Reply{T: "online", N: s.Hub.Online()}.message())
-		}
-	}
-}
+// Announce tells this server's players how many people are online.
+func (s *Server) Announce(n int) { s.Hub.Broadcast(Reply{T: "online", N: n}.message()) }

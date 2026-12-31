@@ -71,7 +71,10 @@ func (k *Kafka) ensureTopic(ctx context.Context) error {
 	if n := len(topics[k.topic].Partitions); n != k.partitions {
 		return fmt.Errorf("topic %s has %d partitions, want %d", k.topic, n, k.partitions)
 	}
-	return nil
+	// A new topic exists before all its partitions have elected a leader, and
+	// until then it cannot be used. Asking for offsets proves that it can.
+	_, _, err = k.Bounds(ctx)
+	return err
 }
 
 func (k *Kafka) Append(p int, data []byte, done func(int64, error)) {
@@ -112,7 +115,9 @@ func (k *Kafka) Bounds(ctx context.Context) (start, end []int64, err error) {
 func (k *Kafka) Tail(ctx context.Context, from []int64, fn func(int, int64, []byte)) error {
 	offsets := make(map[int32]kgo.Offset, len(from))
 	for p, o := range from {
-		offsets[int32(p)] = kgo.NewOffset().At(o)
+		if o >= 0 {
+			offsets[int32(p)] = kgo.NewOffset().At(o)
+		}
 	}
 	consumer, err := kgo.NewClient(
 		kgo.SeedBrokers(k.brokers...),

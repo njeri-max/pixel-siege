@@ -18,7 +18,7 @@ import (
 func boot(t *testing.T, l eventlog.Log, s snapshot.Store) (w *World, stop func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	w = New(l, s, nil)
+	w = New(l, s, canvas.All(), nil)
 	done := make(chan error, 1)
 	go func() { done <- w.Run(ctx) }()
 	waitFor(t, func() bool {
@@ -98,7 +98,7 @@ func TestDamagedSnapshotFallsBackToFullReplay(t *testing.T) {
 func TestRefusesSnapshotFromAnotherLog(t *testing.T) {
 	s := &snapshot.Memory{}
 	s.Put(t.Context(), key(5), snapshot.Encode(99, make([]byte, canvas.ChunkSize*canvas.ChunkSize)))
-	w := New(eventlog.NewMemory(canvas.NumChunks), s, nil)
+	w := New(eventlog.NewMemory(canvas.NumChunks), s, canvas.All(), nil)
 	if err := w.Run(t.Context()); err == nil || w.Ready() {
 		t.Fatalf("started with a mismatched log: %v", err)
 	}
@@ -119,9 +119,31 @@ func (brokenLog) Append(_ int, _ []byte, done func(int64, error)) {
 }
 
 func TestUnconfirmedPixelIsNotAcknowledged(t *testing.T) {
-	w := New(brokenLog{}, &snapshot.Memory{}, nil)
+	w := New(brokenLog{}, &snapshot.Memory{}, canvas.All(), nil)
 	w.Place(1, 1, 1, func(_ uint64, err error) {
 		if !errors.Is(err, ErrNotDurable) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+}
+
+func TestOnlyTouchesOwnedChunks(t *testing.T) {
+	l, s := eventlog.NewMemory(canvas.NumChunks), &snapshot.Memory{}
+	all, stop := boot(t, l, s)
+	paint(t, all, 2000)
+	all.Save(t.Context())
+	stop()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	w := New(l, s, []int{3, 9}, nil)
+	go w.Run(ctx)
+	waitFor(t, w.Ready)
+	if w.Canvas.Seq(3) == 0 || w.Canvas.Seq(9) == 0 || w.Canvas.Seq(4) != 0 {
+		t.Fatal("wrong chunks were loaded")
+	}
+	w.Place(0, 0, 1, func(_ uint64, err error) {
+		if !errors.Is(err, ErrNotOwner) {
 			t.Fatalf("err = %v", err)
 		}
 	})

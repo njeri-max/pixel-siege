@@ -115,12 +115,26 @@ func (c *Canvas) Snapshot() []byte {
 	out := make([]byte, Size*Size)
 	for id := range c.chunks {
 		ch := &c.chunks[id]
-		x0, y0 := (id%PerSide)*ChunkSize, (id/PerSide)*ChunkSize
 		ch.mu.RLock()
-		for row := 0; row < ChunkSize; row++ {
-			copy(out[(y0+row)*Size+x0:], ch.px[row*ChunkSize:(row+1)*ChunkSize])
-		}
+		Blit(out, id, ch.px[:])
 		ch.mu.RUnlock()
 	}
 	return out
+}
+
+// Blit copies one chunk's pixels into its place in a full row-major world.
+func Blit(world []byte, id int, px []byte) {
+	x0, y0 := (id%PerSide)*ChunkSize, (id/PerSide)*ChunkSize
+	for row := range ChunkSize {
+		copy(world[(y0+row)*Size+x0:], px[row*ChunkSize:(row+1)*ChunkSize])
+	}
+}
+
+// All lists every chunk, for a server that owns the whole world.
+func All() []int {
+	ids := make([]int, NumChunks)
+	for i := range ids {
+		ids[i] = i
+	}
+	return ids
 }

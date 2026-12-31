@@ -24,6 +24,9 @@ import (
 // reported as saved.
 var ErrNotDurable = errors.New("could not save pixel, try again")
 
+// ErrNotOwner means the pixel belongs to a chunk that another node looks after.
+var ErrNotOwner = errors.New("another server owns this part of the canvas")
+
 // record is the stored form of an event. The log is kept forever, so old records
 // must stay readable: add fields freely, but never rename or reuse one.
 type record struct {
@@ -32,9 +35,12 @@ type record struct {
 	Team uint8 `json:"team"`
 }
 
+// World looks after some or all of the chunks.
 type World struct {
 	Canvas *canvas.Canvas
 
+	chunks  []int
+	owned   [canvas.NumChunks]bool
 	log     eventlog.Log
 	store   snapshot.Store
 	publish func(canvas.Event)
@@ -42,10 +48,18 @@ type World struct {
 	saved   [canvas.NumChunks]uint64 // sequence held by each chunk's snapshot
 }
 
-// New creates a world. publish is called, in order, for every applied pixel.
-func New(l eventlog.Log, s snapshot.Store, publish func(canvas.Event)) *World {
-	return &World{Canvas: canvas.New(), log: l, store: s, publish: publish}
+// New creates a world that owns the given chunks. Once it is ready, publish is
+// called in order for every pixel it applies.
+func New(l eventlog.Log, s snapshot.Store, chunks []int, publish func(canvas.Event)) *World {
+	w := &World{Canvas: canvas.New(), chunks: chunks, log: l, store: s, publish: publish}
+	for _, id := range chunks {
+		w.owned[id] = true
+	}
+	return w
 }
+
+// Owns reports whether this world looks after a chunk.
+func (w *World) Owns(id int) bool { return id >= 0 && id < canvas.NumChunks && w.owned[id] }
 
 // Ready reports whether the world has caught up with the log since starting.
 func (w *World) Ready() bool { return w.ready.Load() }
@@ -55,6 +69,10 @@ func (w *World) Ready() bool { return w.ready.Load() }
 func (w *World) Place(x, y int, team uint8, done func(seq uint64, err error)) {
 	if err := canvas.Validate(x, y, team); err != nil {
 		done(0, err)
+		return
+	}
+	if !w.Owns(canvas.ChunkOf(x, y)) {
+		done(0, ErrNotOwner)
 		return
 	}
 	data, _ := json.Marshal(record{x, y, team}) // numbers only: cannot fail
@@ -81,7 +99,7 @@ func (w *World) Run(ctx context.Context) error {
 	}
 	replay := int64(0)
 	behind := map[int]uint64{} // chunks that have not caught up yet
-	for id := range from {
+	for _, id := range w.chunks {
 		// Either case means the log and snapshots do not belong together.
 		// Guessing would silently lose pixels, so refuse to start.
 		if from[id] < start[id] || from[id] > end[id] {
@@ -107,7 +125,11 @@ func (w *World) Run(ctx context.Context) error {
 			r = record{} // Apply treats this as invalid and only advances
 		}
 		seq := uint64(off) + 1
-		w.Canvas.Apply(canvas.Event{Chunk: id, Seq: seq, X: r.X, Y: r.Y, Team: r.Team}, w.publish)
+		var publish func(canvas.Event)
+		if w.Ready() { // replayed history is old news, so nobody needs to hear it
+			publish = w.publish
+		}
+		w.Canvas.Apply(canvas.Event{Chunk: id, Seq: seq, X: r.X, Y: r.Y, Team: r.Team}, publish)
 		if target, ok := behind[id]; ok && seq >= target {
 			delete(behind, id)
 			if len(behind) == 0 {
@@ -119,13 +141,18 @@ func (w *World) Run(ctx context.Context) error {
 
 func key(id int) string { return fmt.Sprintf("chunks/%02d", id) }
 
-// restore loads every snapshot and returns the log offset each chunk needs next.
+// restore loads our snapshots and returns the log offset each chunk needs next,
+// or -1 for chunks we do not own.
 // A missing or damaged snapshot only costs time: that chunk replays from zero.
 func (w *World) restore(ctx context.Context) ([]int64, error) {
 	from := make([]int64, canvas.NumChunks)
 	errs := make([]error, canvas.NumChunks)
-	var wg sync.WaitGroup
 	for id := range from {
+		from[id] = -1
+	}
+	var wg sync.WaitGroup
+	for _, id := range w.chunks {
+		from[id] = 0
 		wg.Go(func() {
 			data, err := w.store.Get(ctx, key(id))
 			if errors.Is(err, snapshot.ErrNotFound) {
@@ -154,7 +181,7 @@ func (w *World) restore(ctx context.Context) ([]int64, error) {
 func (w *World) Save(ctx context.Context) error {
 	var errs []error
 	n := 0
-	for id := range canvas.NumChunks {
+	for _, id := range w.chunks {
 		if w.Canvas.Seq(id) == w.saved[id] {
 			continue
 		}
@@ -193,3 +220,6 @@ func (w *World) SaveEvery(ctx context.Context, every time.Duration) {
 		cancel()
 	}
 }
+
+// Snapshot returns the whole canvas, for a server that owns every chunk.
+func (w *World) Snapshot(context.Context) ([]byte, error) { return w.Canvas.Snapshot(), nil }

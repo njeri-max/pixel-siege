@@ -20,7 +20,7 @@ type Log interface {
 	Bounds(ctx context.Context) (start, end []int64, err error)
 
 	// Tail calls fn for every record at or after from[partition], then waits for
-	// more until ctx ends. Each partition is delivered in order.
+	// more until ctx ends. A negative from skips that partition entirely. Each partition is delivered in order.
 	Tail(ctx context.Context, from []int64, fn func(partition int, offset int64, data []byte)) error
 
 	Close()
@@ -68,7 +68,7 @@ func (m *Memory) Tail(ctx context.Context, from []int64, fn func(int, int64, []b
 		batch, grew := m.records[i:], m.grew
 		m.mu.Unlock()
 		for _, r := range batch {
-			if r.offset >= from[r.partition] {
+			if from[r.partition] >= 0 && r.offset >= from[r.partition] {
 				fn(r.partition, r.offset, r.data)
 			}
 		}

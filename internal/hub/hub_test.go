@@ -7,19 +7,15 @@ import (
 	"github.com/njeri-max/pixel-siege/internal/canvas"
 )
 
-func TestFlushBatchesInOrder(t *testing.T) {
-	h := New()
-	c := h.Join(4)
-	h.Publish(canvas.Event{X: 1, Y: 2, Team: 3})
-	h.Publish(canvas.Event{X: 1023, Y: 256, Team: 1})
-	h.Flush()
-	h.Flush() // nothing pending, so no second frame
-	want := []byte{0, 1, 0, 2, 3, 3, 255, 1, 0, 1}
-	if m := <-c.Out; !m.Binary || !bytes.Equal(m.Data, want) {
-		t.Fatalf("got %v", m)
+func TestBatchKeepsOrder(t *testing.T) {
+	var b Batch
+	b.Add(canvas.Event{X: 1, Y: 2, Team: 3})
+	b.Add(canvas.Event{X: 1023, Y: 256, Team: 1})
+	if got, want := b.Take(), []byte{0, 1, 0, 2, 3, 3, 255, 1, 0, 1}; !bytes.Equal(got, want) {
+		t.Fatalf("got %v", got)
 	}
-	if len(c.Out) != 0 {
-		t.Fatal("empty flush sent a frame")
+	if b.Take() != nil {
+		t.Fatal("the batch was not emptied")
 	}
 }
 

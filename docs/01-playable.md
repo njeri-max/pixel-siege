@@ -1,56 +1,25 @@
-# 1. A playable game
+# 1. A game you can play
 
-One Go process holds the canvas in memory and talks to browsers over WebSockets.
+The first version is as small as I could make it: one Go program holds the canvas in memory and talks to browsers over WebSockets. `make run` still plays this version.
 
-```
-browser --place--> server --(lock chunk, apply, queue)--> batch --every 50 ms--> all browsers
-```
+## What I had to figure out
 
-## Ideas in this version
+**Two people paint the same pixel. Who wins?** Whoever got there last, but everyone has to agree on who that was. I cut the canvas into 64 squares called chunks. Each has its own lock and its own counter, and updates go out in the same order they were applied. People painting in different chunks never wait for each other. ([canvas.go](../internal/canvas/canvas.go))
 
-**Write ordering.** If two players hit the same pixel, everyone must agree on who
-won. The canvas is split into 64 chunks, each with its own lock and sequence
-number. Updates are queued for broadcast while the lock is held, so every player
-sees a chunk's changes in the order they happened. Players on different chunks
-never wait for each other. See [canvas.go](../internal/canvas/canvas.go).
+**Every pixel goes to every player.** That gets out of hand fast. 200 players painting 10 pixels a second is 400,000 messages a second. Collecting them and sending one bundle every 50 ms brings it down to 4,000. You wait up to 50 ms longer and don't notice. ([hub.go](../internal/hub/hub.go))
 
-**Fan-out and batching.** Each pixel goes to every player. With 200 players placing
-10 pixels a second, that is 2,000 x 200 = 400,000 messages a second. Sending one
-batch every 50 ms makes it 20 x 200 = 4,000. The price is up to 50 ms of delay.
-Pixels are 5-byte binary records, not JSON. See [hub.go](../internal/hub/hub.go).
+**One player on terrible Wi-Fi.** They read slower than the game writes, so their queue grows until the server runs out of memory and everyone goes down with them. Now each queue has a limit. Fill it and you're disconnected, then you rejoin with a fresh canvas. That's backpressure.
 
-**Backpressure.** A player on bad Wi-Fi reads slower than the game writes. Without
-a limit, their queue would grow until the server ran out of memory. Each queue is
-bounded, and a player who fills it is disconnected and rejoins with a fresh copy.
+**Joining halfway through.** If you download the canvas and *then* start listening, you miss whatever happened in between. So the browser does it backwards: listen first, hold on to updates, download the canvas, then apply what it was holding. ([net.ts](../web/src/net.ts))
 
-**Joining without gaps.** A new player needs the current canvas and every later
-change. Fetching the canvas first would lose changes made before the subscription
-starts. The client subscribes first, holds incoming updates, loads the canvas,
-then replays them. See [net.ts](../web/src/net.ts).
+**When the server comes back, everyone comes back.** All at once, which can knock it over again. Browsers wait a bit longer after each failed try, plus a random amount, so they trickle in.
 
-**Optimistic UI.** Your pixel appears at once and is rolled back if refused.
+## How it did
 
-**Backoff with jitter.** After an outage, clients wait longer between attempts, by
-a random amount, so they don't all return at the same instant.
-
-## Measured
-
-200 bots at 10 pixels a second for 20 seconds, on an 8 GB Apple silicon laptop with
-bots and server on the same machine: 39,768 sent, 39,768 acknowledged, no
-disconnects, p50 0.16 ms, p99 1.2 ms. No real network is involved, so treat this
-as a baseline to compare later milestones with.
+200 bots painting 10 pixels a second each, for 20 seconds: 39,768 sent, 39,768 confirmed. Half of them within 0.16 ms and 99% within 1.2 ms. The bots were on the same laptop, so there was no real network in the way.
 
 ## Try it
 
-1. Run `make run` and `make bots`, and paint something.
-2. Stop the server with Ctrl-C, then start it again.
-3. The browser reconnects by itself, but **the canvas is empty**.
+Run `make run`, paint something, then stop it with Ctrl-C and start it again.
 
-The only copy of the world was in one process's memory. Milestone 2 fixes that.
-
-## Known gaps
-
-- State is lost on restart (milestone 2).
-- One process is a single point of failure (milestones 3 and 4).
-- The ink limit exists only in the browser, so a script can ignore it, as the bots
-  do (milestone 5).
+Everything is gone. The only copy of the canvas was in that one program's memory, which is what [step 2](02-durable.md) is about.
