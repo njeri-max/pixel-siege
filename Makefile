@@ -9,13 +9,15 @@ export POSTGRES_PASSWORD ?= siege-local-only
 .env:
 	@umask 077 && echo "TOKEN_KEY=$$(openssl rand -hex 32)" > .env && echo "made .env with a fresh TOKEN_KEY"
 
-.PHONY: proto run up down infra bots test crash web
+.PHONY: proto run up watch down infra bots test crash web
 run: web            ## play without Docker; the canvas is lost on exit
 	go run ./cmd/solo
 up:                 ## the full system in containers
 	$(COMPOSE) up -d --build --remove-orphans
+watch:              ## dashboards on :3000, traces on :16686, alerts on :9090
+	$(COMPOSE) --profile watch up -d prometheus jaeger grafana
 down:               ## stop everything, keeping the data
-	$(COMPOSE) down
+	$(COMPOSE) --profile watch down
 infra:              ## only the event log, storage, redis, postgres and etcd
 	$(COMPOSE) up -d --wait redpanda storage redis postgres etcd
 web:

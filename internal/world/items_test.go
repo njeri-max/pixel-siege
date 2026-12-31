@@ -1,6 +1,7 @@
 package world
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -19,7 +20,7 @@ func use(t *testing.T, w *World, id, kind string, x, y int, team uint8) bool {
 		err    error
 	}
 	got := make(chan answer, 1)
-	w.Use(Order{ID: id, Item: kind, Chunk: canvas.ChunkOf(x, y), X: x, Y: y, R: info.Radius, Team: team, Lasts: info.Lasts},
+	w.Use(context.Background(), Order{ID: id, Item: kind, Chunk: canvas.ChunkOf(x, y), X: x, Y: y, R: info.Radius, Team: team, Lasts: info.Lasts},
 		func(landed bool, err error) { got <- answer{landed, err} })
 	select {
 	case a := <-got:

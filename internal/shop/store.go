@@ -23,6 +23,7 @@ import (
 
 	"github.com/njeri-max/pixel-siege/internal/item"
 	"github.com/njeri-max/pixel-siege/internal/tally"
+	"github.com/njeri-max/pixel-siege/internal/telemetry"
 )
 
 //go:embed schema.sql
@@ -160,9 +161,9 @@ func (s *Store) Buy(ctx context.Context, o Order) error {
 			return err
 		}
 		// If the same order is being placed right now, this waits for it to finish.
-		tag, err := tx.Exec(ctx, `INSERT INTO orders (id, player, item, x, y, r, team, lasts, price)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING`,
-			o.ID, o.Player, o.Item, o.X, o.Y, info.Radius, o.Team, info.Lasts.Milliseconds(), info.Price)
+		tag, err := tx.Exec(ctx, `INSERT INTO orders (id, player, item, x, y, r, team, lasts, price, trace)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT DO NOTHING`,
+			o.ID, o.Player, o.Item, o.X, o.Y, info.Radius, o.Team, info.Lasts.Milliseconds(), info.Price, telemetry.Pack(ctx))
 		if err != nil {
 			return err
 		}
@@ -204,6 +205,7 @@ type Delivery struct {
 	Chunk, R, Tries int
 	Lasts           int64
 	Age             time.Duration
+	Trace           string
 }
 
 // Take hands out deliveries that are due. Nobody else gets them for a while, and
@@ -216,12 +218,12 @@ func (s *Store) Take(ctx context.Context, n int, lease time.Duration) ([]Deliver
 		WHERE o.id = b.order_id AND (b.order_id, b.chunk) IN (
 			SELECT order_id, chunk FROM outbox WHERE landed IS NULL AND due <= now()
 			ORDER BY due LIMIT $1 FOR UPDATE SKIP LOCKED)
-		RETURNING o.id, o.player, o.item, o.x, o.y, o.team, b.chunk, o.r, b.tries, o.lasts, now() - o.made`, n, lease)
+		RETURNING o.id, o.player, o.item, o.x, o.y, o.team, b.chunk, o.r, b.tries, o.lasts, now() - o.made, o.trace`, n, lease)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (d Delivery, err error) {
-		err = row.Scan(&d.ID, &d.Player, &d.Item, &d.X, &d.Y, &d.Team, &d.Chunk, &d.R, &d.Tries, &d.Lasts, &d.Age)
+		err = row.Scan(&d.ID, &d.Player, &d.Item, &d.X, &d.Y, &d.Team, &d.Chunk, &d.R, &d.Tries, &d.Lasts, &d.Age, &d.Trace)
 		return d, err
 	})
 }
@@ -235,7 +237,8 @@ func (s *Store) Later(ctx context.Context, d Delivery, wait time.Duration) error
 // Settle notes the answer for one part. With the last part, the order is done if
 // any of them had an effect. Otherwise the coins go back.
 func (s *Store) Settle(ctx context.Context, d Delivery, landed bool) error {
-	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+	settled := ""
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var status string
 		var price int64
 		// The lock means that of two parts settling at once, one is really the last.
@@ -265,8 +268,13 @@ func (s *Store) Settle(ctx context.Context, d Delivery, landed bool) error {
 			}
 		}
 		_, err = tx.Exec(ctx, "UPDATE orders SET status = $2, settled = now() WHERE id = $1", d.ID, status)
+		settled = status
 		return err
 	})
+	if err == nil && settled != "" {
+		telemetry.Orders.WithLabelValues(d.Item, settled).Inc()
+	}
+	return err
 }
 
 // Shield is one that is still up.

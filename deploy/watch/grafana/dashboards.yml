@@ -1,0 +1,3 @@
+apiVersion: 1
+providers:
+  - { name: siege, type: file, updateIntervalSeconds: 5, options: { path: /etc/grafana/provisioning/dashboards/json } }

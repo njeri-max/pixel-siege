@@ -19,6 +19,7 @@ You'll need Docker and docker-compose. On a Mac I use Colima: `colima start --cp
 ```sh
 make up      # open http://127.0.0.1:8080
 make bots    # playing alone is boring, so this brings 40 bots (needs Go)
+make watch   # dashboards and traces on http://127.0.0.1:3000
 make down    # stops everything, your canvas is kept
 make up CANVAS=5   # more servers, even while people are playing
 ```
@@ -37,8 +38,8 @@ No Docker? With Go and Node installed, `make run` gives you a small version that
 | ✅ | [It heals itself](docs/04-self-healing.md) | leases, failover, fencing |
 | ✅ | [Fast and fair](docs/05-fast-and-fair.md) | caching, rate limiting, logins, leaderboards |
 | ✅ | [A shop with bombs and shields](docs/06-shop.md) | transactions, sagas, idempotency |
-| ⏳ | Seeing inside it | metrics, tracing, dashboards |
-| | A control room for breaking things | fault injection, circuit breakers, load shedding |
+| ✅ | [Seeing inside it](docs/07-seeing-inside.md) | metrics, tracing, dashboards |
+| ⏳ | A control room for breaking things | fault injection, circuit breakers, load shedding |
 | | The finale | timelapse, an AI commentator, Kubernetes |
 
 Each step has its own page with what I added, why, what went wrong and something to try yourself.

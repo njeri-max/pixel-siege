@@ -17,6 +17,7 @@ import (
 	"github.com/njeri-max/pixel-siege/internal/canvas"
 	"github.com/njeri-max/pixel-siege/internal/eventlog"
 	"github.com/njeri-max/pixel-siege/internal/record"
+	"github.com/njeri-max/pixel-siege/internal/telemetry"
 )
 
 // errMoved means the stored position is not where we left it: the store lost
@@ -114,6 +115,7 @@ func (c *Counter) run(ctx context.Context) error {
 	defer stop(nil)
 	f := c.Log.Follow()
 	f.Add(from)
+	go c.measure(ctx)
 	writing := make(chan struct{})
 	go func() {
 		defer close(writing)
@@ -123,6 +125,27 @@ func (c *Counter) run(ctx context.Context) error {
 	stop(err)
 	<-writing
 	return context.Cause(ctx)
+}
+
+// measure keeps track of how far behind the log we are. If this only ever grows,
+// we count slower than people paint.
+func (c *Counter) measure(ctx context.Context) {
+	for {
+		if _, end, err := c.Log.Bounds(ctx); err == nil {
+			behind := int64(0)
+			c.mu.Lock()
+			for id, e := range end {
+				behind += max(0, e-c.at[id].Next)
+			}
+			c.mu.Unlock()
+			telemetry.Behind.Set(float64(behind))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(2 * time.Second):
+		}
+	}
 }
 
 // load returns the stored positions, waiting for the store if it has to.

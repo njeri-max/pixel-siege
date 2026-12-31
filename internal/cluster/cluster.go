@@ -17,6 +17,7 @@ import (
 	"github.com/njeri-max/pixel-siege/internal/canvas"
 	"github.com/njeri-max/pixel-siege/internal/coord"
 	"github.com/njeri-max/pixel-siege/internal/pb"
+	"github.com/njeri-max/pixel-siege/internal/telemetry"
 )
 
 // ErrOffline means the pixel's part of the canvas has no working server.
@@ -71,6 +72,7 @@ func Dial(addr string) (*grpc.ClientConn, error) {
 		// gRPC looks for its settings in DNS as well as the address. We have none
 		// there, and on some networks that lookup hangs for seconds.
 		grpc.WithDisableServiceConfig(),
+		grpc.WithUnaryInterceptor(telemetry.Client),
 		grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: Keepalive, Timeout: 3 * time.Second}),
 		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoffConfig, MinConnectTimeout: 2 * time.Second}))
 }
@@ -95,12 +97,12 @@ func (c *Cluster) connect(name, addr string) *node {
 	return n
 }
 
-func (c *Cluster) Place(player string, x, y int, team uint8, done func(uint64, error)) {
+func (c *Cluster) Place(ctx context.Context, player string, x, y int, team uint8, done func(uint64, error)) {
 	if err := canvas.Validate(x, y, team); err != nil {
 		done(0, err)
 		return
 	}
-	req := &pb.PlaceRequest{X: uint32(x), Y: uint32(y), Team: uint32(team), Player: player}
+	req := &pb.PlaceRequest{X: uint32(x), Y: uint32(y), Team: uint32(team), Player: player, Trace: telemetry.Pack(ctx)}
 	c.mu.RLock()
 	n := c.routes[canvas.ChunkOf(x, y)]
 	c.mu.RUnlock()

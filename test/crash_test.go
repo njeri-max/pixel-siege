@@ -68,6 +68,37 @@ type game struct {
 	refused    int
 }
 
+var (
+	buildOnce sync.Once
+	binDir    string
+	buildErr  error
+)
+
+// programs builds everything, once for all tests.
+func programs(t *testing.T) string {
+	t.Helper()
+	buildOnce.Do(func() {
+		if binDir, buildErr = os.MkdirTemp("", "siege-test-"); buildErr != nil {
+			return
+		}
+		if out, err := exec.Command("go", "build", "-o", binDir, "../cmd/...").CombinedOutput(); err != nil {
+			buildErr = fmt.Errorf("build: %v\n%s", err, out)
+		}
+	})
+	if buildErr != nil {
+		t.Fatal(buildErr)
+	}
+	return binDir
+}
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if binDir != "" {
+		os.RemoveAll(binDir)
+	}
+	os.Exit(code)
+}
+
 func newGame(t *testing.T) *game {
 	t.Helper()
 	for _, addr := range []string{broker, storage, redis, etcd} {
@@ -79,11 +110,8 @@ func newGame(t *testing.T) *game {
 	}
 	// A new topic and bucket per run: every pixel starts blank, so finding it
 	// painted later can only mean that it survived.
-	g := &game{t: t, bin: t.TempDir(), topic: "crash-" + strconv.FormatInt(time.Now().UnixNano(), 36),
+	g := &game{t: t, bin: programs(t), topic: "crash-" + strconv.FormatInt(time.Now().UnixNano(), 36),
 		key: auth.RandomKey(), ink: "1000000", addrs: map[string]string{}, procs: map[string]*exec.Cmd{}, acked: map[int]uint8{}}
-	if out, err := exec.Command("go", "build", "-o", g.bin, "../cmd/...").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
 	for _, n := range append([]string{"gateway", "gateway-2", "shop", "shop-2"}, names...) {
 		l, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/njeri-max/pixel-siege/internal/telemetry"
 )
 
 // Bucket describes how generous a limit is.
@@ -125,6 +127,7 @@ func (l *Redis) Close() error { return l.rdb.Close() }
 
 func (l *Redis) Take(ctx context.Context, key string, b Bucket, cost float64) Result {
 	if time.Now().UnixNano() < l.retry.Load() {
+		telemetry.LocalInk.Inc()
 		return l.local.Take(ctx, key, b, cost)
 	}
 	rctx, cancel := context.WithTimeout(ctx, redisPatience)

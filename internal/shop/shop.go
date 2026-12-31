@@ -9,12 +9,14 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"github.com/njeri-max/pixel-siege/internal/canvas"
 	"github.com/njeri-max/pixel-siege/internal/item"
 	"github.com/njeri-max/pixel-siege/internal/pb"
+	"github.com/njeri-max/pixel-siege/internal/telemetry"
 )
 
 const (
@@ -77,6 +79,9 @@ func (s *Shop) Deliver(ctx context.Context) {
 }
 
 func (s *Shop) deliver(ctx context.Context, d Delivery) {
+	ctx, step := telemetry.Step(telemetry.Unpack(ctx, d.Trace), "deliver", attribute.Int("chunk", d.Chunk), attribute.Int("try", d.Tries))
+	var err error
+	defer func() { telemetry.End(step, err) }()
 	kind := d.Item
 	if d.Age > s.GiveUp {
 		// We may not simply refund: an earlier attempt could still be on its way.
@@ -84,10 +89,14 @@ func (s *Shop) deliver(ctx context.Context, d Delivery) {
 		kind = item.Cancel
 	}
 	tctx, cancel := context.WithTimeout(ctx, tryFor)
-	landed, err := s.Canvas.Use(tctx, &pb.UseRequest{Order: d.ID, Item: kind, Chunk: uint32(d.Chunk), X: uint32(d.X), Y: uint32(d.Y),
+	var landed bool
+	landed, err = s.Canvas.Use(tctx, &pb.UseRequest{Order: d.ID, Item: kind, Chunk: uint32(d.Chunk), X: uint32(d.X), Y: uint32(d.Y),
 		R: uint32(d.R), Team: uint32(d.Team), Player: d.Player, LastsMs: d.Lasts})
 	cancel()
+	telemetry.Deliveries.WithLabelValues(map[bool]string{true: "answered", false: "no_answer"}[err == nil]).Inc()
 	if err == nil {
+		_, settling := telemetry.Step(ctx, "settle")
+		defer settling.End()
 		if err = s.Store.Settle(ctx, d, landed); err == nil {
 			return
 		}
@@ -98,8 +107,8 @@ func (s *Shop) deliver(ctx context.Context, d Delivery) {
 	wait := min(100*time.Millisecond<<min(d.Tries, 10), maxWait)
 	wait = wait/2 + rand.N(wait/2)
 	slog.Warn("not delivered yet", "order", d.ID, "chunk", d.Chunk, "tries", d.Tries, "item", kind, "err", err)
-	if err := s.Store.Later(ctx, d, wait); err != nil {
-		slog.Warn("could not reschedule, waiting for the lease", "err", err)
+	if lerr := s.Store.Later(ctx, d, wait); lerr != nil {
+		slog.Warn("could not reschedule, waiting for the lease", "err", lerr)
 	}
 }
 
@@ -125,7 +134,9 @@ func (s *Shop) Buy(ctx context.Context, req *pb.BuyRequest) (*pb.BuyReply, error
 	}
 	// The player is part of the id, so nobody can touch another player's order.
 	id := req.Player + "/" + req.Id
-	err := s.Store.Buy(ctx, Order{ID: id, Player: req.Player, Item: req.Item, X: int(req.X), Y: int(req.Y), Team: int(req.Team)})
+	sctx, paying := telemetry.Step(ctx, "pay and write outbox")
+	err := s.Store.Buy(sctx, Order{ID: id, Player: req.Player, Item: req.Item, X: int(req.X), Y: int(req.Y), Team: int(req.Team)})
+	telemetry.End(paying, err)
 	switch {
 	case errors.Is(err, ErrPoor):
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
@@ -139,7 +150,7 @@ func (s *Shop) Buy(ctx context.Context, req *pb.BuyRequest) (*pb.BuyReply, error
 	default:
 	}
 	state := pending
-	for end := time.Now().Add(patience); state == pending && time.Now().Before(end); time.Sleep(15 * time.Millisecond) {
+	for end := time.Now().Add(patience); state == pending && time.Now().Before(end); time.Sleep(4 * time.Millisecond) {
 		if state, err = s.Store.Status(ctx, id); err != nil {
 			return nil, unavailable(err)
 		}

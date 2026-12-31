@@ -8,6 +8,7 @@
 package world
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -133,7 +134,7 @@ func (e *effects) use(id int, r record.Record) (points []canvas.Point) {
 
 // Use delivers an order. done learns whether it had an effect. It is safe to call
 // again with the same order after an error, however often: it only counts once.
-func (w *World) Use(o Order, done func(landed bool, err error)) {
+func (w *World) Use(ctx context.Context, o Order, done func(landed bool, err error)) {
 	known := o.Item == item.Bomb || o.Item == item.Shield || o.Item == item.Cancel
 	if !known || o.ID == "" || o.Chunk < 0 || o.Chunk >= canvas.NumChunks || o.R < 0 || o.R > canvas.ChunkSize ||
 		canvas.Validate(o.X, o.Y, o.Team) != nil {
@@ -154,7 +155,7 @@ func (w *World) Use(o Order, done func(landed bool, err error)) {
 		done(r.Landed, nil)
 		return
 	}
-	w.append(o.Chunk, nil, record.Record{X: o.X, Y: o.Y, Team: o.Team, Player: o.Player, Item: o.Item, Order: o.ID,
+	w.append(ctx, o.Chunk, nil, record.Record{X: o.X, Y: o.Y, Team: o.Team, Player: o.Player, Item: o.Item, Order: o.ID,
 		R: o.R, Lasts: o.Lasts.Milliseconds()}, func(_ uint64, err error) {
 		if err != nil {
 			done(false, err)

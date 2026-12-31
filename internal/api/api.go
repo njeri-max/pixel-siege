@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"strconv"
@@ -16,6 +17,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/njeri-max/pixel-siege/internal/auth"
 	"github.com/njeri-max/pixel-siege/internal/cache"
@@ -24,6 +27,8 @@ import (
 	"github.com/njeri-max/pixel-siege/internal/limit"
 	"github.com/njeri-max/pixel-siege/internal/pb"
 	"github.com/njeri-max/pixel-siege/internal/scores"
+	"github.com/njeri-max/pixel-siege/internal/telemetry"
+	"github.com/njeri-max/pixel-siege/internal/world"
 )
 
 const (
@@ -46,7 +51,7 @@ type Backend interface {
 	// Ready reports whether players can be let in.
 	Ready() bool
 	// Place saves a pixel. done is called once, possibly later, and must not block.
-	Place(player string, x, y int, team uint8, done func(seq uint64, err error))
+	Place(ctx context.Context, player string, x, y int, team uint8, done func(seq uint64, err error))
 	// Snapshot returns the whole canvas in row-major order, one byte per pixel.
 	Snapshot(ctx context.Context) ([]byte, error)
 }
@@ -65,6 +70,7 @@ type Server struct {
 	Limits limit.Limiter
 	Ink    limit.Bucket
 	Scores Scores        // nil when nobody is counting
+	Follow float64       // share of pixels to trace, from 0 to 1
 	Shop   pb.ShopClient // nil when there is no shop
 	WebDir string        // built frontend; empty disables static files
 	// BehindProxy means only our own balancer can reach us, so the address it
@@ -151,6 +157,7 @@ func static(dir string) http.Handler {
 }
 
 func (s *Server) loadCanvas(ctx context.Context) (picture, error) {
+	telemetry.CanvasLoads.Inc()
 	raw, err := s.World.Snapshot(ctx)
 	if err != nil {
 		return picture{}, err
@@ -164,6 +171,7 @@ func (s *Server) loadCanvas(ctx context.Context) (picture, error) {
 
 // getCanvas may not be cached by anyone. See cache.Latest for what we do instead.
 func (s *Server) getCanvas(w http.ResponseWriter, r *http.Request) {
+	telemetry.CanvasRequests.Inc()
 	pic, err := s.canvases.Get(r.Context())
 	if err != nil {
 		slog.Warn("canvas not available", "err", err)
@@ -366,30 +374,58 @@ func (p *painter) handle(ctx context.Context, data []byte, reply func(Reply)) {
 		return
 	}
 	if err := canvas.Validate(req.X, req.Y, req.Team); err != nil { // mistakes cost nothing
+		telemetry.Pixels.WithLabelValues(telemetry.Invalid).Inc()
 		refuse(err.Error(), nil)
 		return
 	}
 	// Remembering that the bucket is empty lets us turn a flood away without
 	// asking Redis about every message in it.
 	none := 0
-	if time.Now().Before(p.dry) {
+	began := time.Now()
+	if began.Before(p.dry) {
+		telemetry.Pixels.WithLabelValues(telemetry.OutOfInk).Inc()
 		refuse(OutOfInk, &none)
 		return
 	}
+	// Following every pixel would cost more than painting it, so we pick a few.
+	pctx, journey := ctx, trace.SpanFromContext(context.Background())
+	if rand.Float64() < p.s.Follow {
+		pctx, journey = telemetry.Begin(ctx, "paint", attribute.Int("x", req.X), attribute.Int("y", req.Y))
+	}
+	_, asking := telemetry.Step(pctx, "check ink")
 	got := p.s.Limits.Take(ctx, "ink:"+p.ID, p.s.Ink, 1)
+	asking.End()
 	if !got.OK {
+		telemetry.Pixels.WithLabelValues(telemetry.OutOfInk).Inc()
+		journey.End()
 		p.dry = time.Now().Add(got.Wait)
 		refuse(OutOfInk, whole(got))
 		return
 	}
 	ink := whole(got)
-	p.s.World.Place(p.ID, req.X, req.Y, req.Team, func(seq uint64, err error) {
+	p.s.World.Place(pctx, p.ID, req.X, req.Y, req.Team, func(seq uint64, err error) {
+		telemetry.Pixels.WithLabelValues(outcome(err)).Inc()
+		telemetry.End(journey, err)
 		if err != nil {
 			refuse(err.Error(), ink)
 			return
 		}
+		telemetry.PixelSeconds.Observe(time.Since(began).Seconds())
 		reply(Reply{T: "ack", ID: req.ID, Seq: seq, Ink: ink})
 	})
+}
+
+// outcome sorts a reply for the metrics. Errors cross the network as text.
+func outcome(err error) string {
+	switch {
+	case err == nil:
+		return telemetry.Saved
+	case err.Error() == world.ErrShielded.Error():
+		return telemetry.Shielded
+	case err.Error() == world.ErrNotDurable.Error():
+		return telemetry.Failed
+	}
+	return telemetry.Offline
 }
 
 // OutOfInk is what a player hears when they paint faster than their ink refills.

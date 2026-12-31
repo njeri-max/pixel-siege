@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/njeri-max/pixel-siege/internal/api"
 	"github.com/njeri-max/pixel-siege/internal/auth"
@@ -20,6 +21,7 @@ import (
 	"github.com/njeri-max/pixel-siege/internal/limit"
 	"github.com/njeri-max/pixel-siege/internal/pb"
 	"github.com/njeri-max/pixel-siege/internal/scores"
+	"github.com/njeri-max/pixel-siege/internal/telemetry"
 )
 
 func main() {
@@ -35,7 +37,10 @@ func main() {
 	flag.Float64Var(&ink.Max, "ink", ink.Max, "most ink a player can have")
 	flag.Float64Var(&ink.Rate, "ink-rate", ink.Rate, "ink a player gets back every second")
 	store := flag.String("shop", "", "address of the shop (empty: no shop)")
+	follow := flag.Float64("follow", .01, "share of pixels to trace")
+	metrics := flag.String("metrics", "", "address to serve metrics on (empty: none)")
 	flag.Parse()
+	defer telemetry.Start("gateway", *metrics)()
 	if *name == "" {
 		*name, _ = os.Hostname()
 	}
@@ -68,7 +73,7 @@ func main() {
 	defer limits.Close()
 
 	h := hub.New()
-	s := &api.Server{World: c, Hub: h, WebDir: *web, Auth: signer, Limits: limits, Ink: ink, BehindProxy: *proxy,
+	s := &api.Server{World: c, Hub: h, WebDir: *web, Auth: signer, Limits: limits, Ink: ink, Follow: *follow, BehindProxy: *proxy,
 		Scores: scores.Board{Redis: rdb, Prefix: *board}}
 	if *store != "" {
 		conn, err := cluster.Dial(*store)
@@ -91,6 +96,11 @@ func main() {
 	case <-ctx.Done():
 		return
 	}
+	go func() {
+		for ; ctx.Err() == nil; time.Sleep(time.Second) {
+			telemetry.Players.Set(float64(h.Online()))
+		}
+	}()
 	go bus.PublishPresence(ctx, rdb, *name, h.Online)
 	slog.Info("gateway is up", "name", *name, "addr", *addr)
 	if err := api.Serve(ctx, *addr, s.Handler()); err != nil {

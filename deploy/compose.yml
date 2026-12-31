@@ -1,6 +1,10 @@
 # Everything binds to 127.0.0.1, so nothing is reachable from other machines.
 name: pixel-siege
 
+x-go: &go-env
+  GOMEMLIMIT: 100MiB # Go tidies up harder when it gets near mem_limit
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4317 # ignored unless `make watch` runs
+
 services:
   # Event log. This image is set up for speed: by default it skips fsync and
   # acknowledges writes still in memory, which loses pixels in a crash. The
@@ -79,9 +83,9 @@ services:
   canvas:
     build: { context: .., dockerfile: deploy/Dockerfile }
     image: pixel-siege:local
-    entrypoint: ["/bin/canvas", "-brokers=redpanda:9092", "-s3=storage:8333", "-redis=redis:6379", "-etcd=etcd:2379"]
+    entrypoint: ["/bin/canvas", "-metrics=:9200", "-brokers=redpanda:9092", "-s3=storage:8333", "-redis=redis:6379", "-etcd=etcd:2379"]
     environment:
-      GOMEMLIMIT: 100MiB # Go tidies up harder when it gets near mem_limit
+      <<: *go-env
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-siege}
       S3_SECRET_KEY: ${S3_SECRET_KEY:-siege-local-only}
     depends_on: [redpanda, storage, redis, etcd]
@@ -91,9 +95,9 @@ services:
 
   gateway:
     image: pixel-siege:local
-    entrypoint: ["/bin/gateway", "-addr=:8080", "-web=/web", "-behind-proxy", "-shop=shop:9100", "-redis=redis:6379", "-etcd=etcd:2379"]
+    entrypoint: ["/bin/gateway", "-metrics=:9200", "-addr=:8080", "-web=/web", "-behind-proxy", "-shop=shop:9100", "-redis=redis:6379", "-etcd=etcd:2379"]
     environment:
-      GOMEMLIMIT: 100MiB
+      <<: *go-env
       TOKEN_KEY: ${TOKEN_KEY:-} # signs players' name tags; `make up` creates it
     depends_on: [redis, etcd, canvas]
     scale: ${GATEWAY:-2}
@@ -103,9 +107,9 @@ services:
   # Reads the event log and keeps the leaderboards. The game runs fine without it.
   scores:
     image: pixel-siege:local
-    entrypoint: ["/bin/scores", "-brokers=redpanda:9092", "-redis=redis:6379"]
+    entrypoint: ["/bin/scores", "-metrics=:9200", "-brokers=redpanda:9092", "-redis=redis:6379"]
     environment:
-      GOMEMLIMIT: 100MiB
+      <<: *go-env
     depends_on: [redpanda, redis, canvas]
     restart: unless-stopped
     mem_limit: 128m
@@ -113,9 +117,9 @@ services:
   # Pays out coins and delivers bombs and shields. You can still paint without it.
   shop:
     image: pixel-siege:local
-    entrypoint: ["/bin/shop", "-brokers=redpanda:9092", "-etcd=etcd:2379"]
+    entrypoint: ["/bin/shop", "-metrics=:9200", "-brokers=redpanda:9092", "-etcd=etcd:2379"]
     environment:
-      GOMEMLIMIT: 100MiB
+      <<: *go-env
       DATABASE_URL: postgres://siege:${POSTGRES_PASSWORD:-siege-local-only}@postgres:5432/siege
     depends_on: [redpanda, etcd, postgres, canvas]
     restart: unless-stopped
@@ -131,7 +135,47 @@ services:
     restart: unless-stopped
     mem_limit: 128m
 
+  # --- Optional: `make watch` starts these three ---
+
+  prometheus: # collects the metrics
+    image: prom/prometheus@sha256:1f0f50f06acaceb0f5670d2c8a658a599affe7b0d8e78b898c1035653849a702
+    profiles: [watch]
+    command: --config.file=/etc/prometheus/prometheus.yml --storage.tsdb.retention.time=2d --storage.tsdb.retention.size=500MB
+    environment: { GOMEMLIMIT: 180MiB }
+    volumes: ["./watch:/etc/prometheus:ro", "prometheus:/prometheus"]
+    ports: ["127.0.0.1:9090:9090"]
+    mem_limit: 256m
+
+  jaeger: # shows traces
+    image: jaegertracing/jaeger@sha256:39317a963b8006d0664bb1fc4c0bbdbf7cb9dcd20b9b57c23b6ebc09ab4f3cd6
+    profiles: [watch]
+    command: --config=/etc/jaeger/jaeger.yml
+    environment: { GOMEMLIMIT: 140MiB }
+    volumes: ["./watch:/etc/jaeger:ro"]
+    ports: ["127.0.0.1:16686:16686"]
+    mem_limit: 192m
+
+  grafana: # draws the dashboard
+    image: grafana/grafana@sha256:b0ae311af06228bcfd4a620504b653db80f5b91e94dc3dc2a5b7dab202bcde20
+    profiles: [watch]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true" # only this computer can reach it
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/json/siege.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GOMEMLIMIT: 220MiB
+    volumes:
+      - ./watch/grafana/sources.yml:/etc/grafana/provisioning/datasources/siege.yml:ro
+      - ./watch/grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/siege.yml:ro
+      - ./watch/grafana/json:/etc/grafana/provisioning/dashboards/json:ro
+    ports: ["127.0.0.1:3000:3000"]
+    mem_limit: 300m
+
 volumes:
+  prometheus:
   redpanda:
   postgres:
   storage:

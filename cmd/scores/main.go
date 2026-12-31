@@ -17,6 +17,7 @@ import (
 	"github.com/njeri-max/pixel-siege/internal/eventlog"
 	"github.com/njeri-max/pixel-siege/internal/scores"
 	"github.com/njeri-max/pixel-siege/internal/tally"
+	"github.com/njeri-max/pixel-siege/internal/telemetry"
 )
 
 func main() {
@@ -24,7 +25,9 @@ func main() {
 	topic := flag.String("topic", "pixels", "event log topic")
 	redis := flag.String("redis", "127.0.0.1:6379", "Redis address")
 	prefix := flag.String("scores", "scores:", "Redis key prefix")
+	metrics := flag.String("metrics", "", "address to serve metrics on (empty: none)")
 	flag.Parse()
+	defer telemetry.Start("scores", *metrics)()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 

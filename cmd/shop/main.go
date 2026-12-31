@@ -24,6 +24,7 @@ import (
 	"github.com/njeri-max/pixel-siege/internal/pb"
 	"github.com/njeri-max/pixel-siege/internal/shop"
 	"github.com/njeri-max/pixel-siege/internal/tally"
+	"github.com/njeri-max/pixel-siege/internal/telemetry"
 )
 
 var (
@@ -34,10 +35,12 @@ var (
 	prefix  = flag.String("prefix", "/siege", "etcd key prefix")
 	space   = flag.String("schema", "shop", "Postgres schema")
 	giveUp  = flag.Duration("give-up", 15*time.Second, "how long to try to deliver before refunding")
+	metrics = flag.String("metrics", "", "address to serve metrics on (empty: none)")
 )
 
 func main() {
 	flag.Parse()
+	defer telemetry.Start("shop", *metrics)()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx); err != nil && ctx.Err() == nil {
@@ -72,7 +75,7 @@ func run(ctx context.Context) error {
 	ctx, stop := context.WithCancelCause(ctx)
 	c := cluster.New(ctx)
 	s := shop.New(store, c, *giveUp)
-	srv := grpc.NewServer(grpc.KeepaliveEnforcementPolicy(
+	srv := grpc.NewServer(grpc.UnaryInterceptor(telemetry.Server), grpc.KeepaliveEnforcementPolicy(
 		keepalive.EnforcementPolicy{MinTime: cluster.Keepalive / 2, PermitWithoutStream: true}))
 	pb.RegisterShopServer(srv, s)
 	var wg sync.WaitGroup

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/njeri-max/pixel-siege/internal/canvas"
+	"github.com/njeri-max/pixel-siege/internal/telemetry"
 )
 
 // UpdateSize is the wire size of one pixel update: x, y (uint16 BE) and team.
@@ -121,6 +122,7 @@ func (h *Hub) Reload() {
 	if h.reloading.CompareAndSwap(false, true) {
 		time.AfterFunc(250*time.Millisecond, func() {
 			h.reloading.Store(false) // first, so a request from now on is not missed
+			telemetry.Reloads.Inc()
 			h.DropAll()
 		})
 	}

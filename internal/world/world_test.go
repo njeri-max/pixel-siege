@@ -44,7 +44,7 @@ func paint(t *testing.T, w *World, n int) {
 	var wg sync.WaitGroup
 	for range n {
 		wg.Add(1)
-		w.Place("tester", rand.IntN(canvas.Size), rand.IntN(canvas.Size), uint8(rand.IntN(canvas.Teams)+1), func(_ uint64, err error) {
+		w.Place(context.Background(), "tester", rand.IntN(canvas.Size), rand.IntN(canvas.Size), uint8(rand.IntN(canvas.Teams)+1), func(_ uint64, err error) {
 			if err != nil {
 				t.Error(err)
 			}
@@ -56,7 +56,7 @@ func paint(t *testing.T, w *World, n int) {
 
 func place(w *World, x, y int, team uint8) error {
 	done := make(chan error, 1)
-	w.Place("tester", x, y, team, func(_ uint64, err error) { done <- err })
+	w.Place(context.Background(), "tester", x, y, team, func(_ uint64, err error) { done <- err })
 	select {
 	case err := <-done:
 		return err
@@ -139,7 +139,7 @@ func TestDeposedOwnerCannotPaint(t *testing.T) {
 	}
 	frozen.freeze()
 	answer := make(chan error, 1)
-	a.Place("tester", 1, 1, 3, func(_ uint64, err error) { answer <- err }) // stuck on its way out
+	a.Place(context.Background(), "tester", 1, 1, 3, func(_ uint64, err error) { answer <- err }) // stuck on its way out
 
 	b, stopB := boot(t, l, s, 2)
 	defer stopB()

@@ -12,6 +12,7 @@ import (
 
 	"github.com/njeri-max/pixel-siege/internal/canvas"
 	"github.com/njeri-max/pixel-siege/internal/pb"
+	"github.com/njeri-max/pixel-siege/internal/telemetry"
 	"github.com/njeri-max/pixel-siege/internal/world"
 )
 
@@ -51,7 +52,7 @@ func (s *Server) Play(stream grpc.BidiStreamingServer[pb.PlaceRequest, pb.PlaceR
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-		s.World.Place(req.Player, int(req.X), int(req.Y), uint8(min(req.Team, 255)), func(seq uint64, err error) {
+		s.World.Place(telemetry.Unpack(ctx, req.Trace), req.Player, int(req.X), int(req.Y), uint8(min(req.Team, 255)), func(seq uint64, err error) {
 			r := &pb.PlaceReply{Id: req.Id, Seq: seq}
 			if err != nil {
 				r.Error = err.Error()
@@ -82,7 +83,7 @@ func (s *Server) Use(ctx context.Context, req *pb.UseRequest) (*pb.UseReply, err
 		err    error
 	}
 	got := make(chan answer, 1)
-	s.World.Use(world.Order{ID: req.Order, Item: req.Item, Player: req.Player, Chunk: int(req.Chunk), X: int(req.X), Y: int(req.Y),
+	s.World.Use(ctx, world.Order{ID: req.Order, Item: req.Item, Player: req.Player, Chunk: int(req.Chunk), X: int(req.X), Y: int(req.Y),
 		R: int(req.R), Team: uint8(min(req.Team, 255)), Lasts: time.Duration(req.LastsMs) * time.Millisecond},
 		func(landed bool, err error) { got <- answer{landed, err} })
 	select {

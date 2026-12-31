@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS orders (
   made    timestamptz NOT NULL DEFAULT now(),
   settled timestamptz
 );
+-- Lets a trace continue when the delivery happens later, or in another shop.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS trace text NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS live_shields ON orders (settled) WHERE item = 'shield' AND status = 'done';
 
 -- Every movement of coins. The key makes paying or refunding an order twice

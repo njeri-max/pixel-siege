@@ -22,10 +22,13 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+
 	"github.com/njeri-max/pixel-siege/internal/canvas"
 	"github.com/njeri-max/pixel-siege/internal/eventlog"
 	"github.com/njeri-max/pixel-siege/internal/record"
 	"github.com/njeri-max/pixel-siege/internal/snapshot"
+	"github.com/njeri-max/pixel-siege/internal/telemetry"
 )
 
 var (
@@ -216,7 +219,7 @@ func (w *World) announce(ctx context.Context, cl Claim) {
 
 // Place appends a pixel to the log. done receives the pixel's sequence number once
 // it is stored and is known to count. done must not block.
-func (w *World) Place(player string, x, y int, team uint8, done func(seq uint64, err error)) {
+func (w *World) Place(ctx context.Context, player string, x, y int, team uint8, done func(seq uint64, err error)) {
 	if err := canvas.Validate(x, y, team); err != nil {
 		done(0, err)
 		return
@@ -229,12 +232,12 @@ func (w *World) Place(player string, x, y int, team uint8, done func(seq uint64,
 		}
 		return nil
 	}
-	w.append(id, allowed, record.Record{X: x, Y: y, Team: team, Player: player}, done)
+	w.append(ctx, id, allowed, record.Record{X: x, Y: y, Team: team, Player: player}, done)
 }
 
 // append writes a record of ours to a chunk we own and calls done when we have
 // read it back. check runs first, with the chunk locked.
-func (w *World) append(id int, check func(*chunk) error, r record.Record, done func(uint64, error)) {
+func (w *World) append(ctx context.Context, id int, check func(*chunk) error, r record.Record, done func(uint64, error)) {
 	c := &w.chunks[id]
 	c.mu.Lock()
 	var err error
@@ -250,12 +253,20 @@ func (w *World) append(id int, check func(*chunk) error, r record.Record, done f
 	}
 	c.nextN++
 	n, epoch := c.nextN, c.epoch
-	c.pending[n] = done
+	_, waiting := telemetry.Step(ctx, "save and read back", attribute.Int("chunk", id))
+	c.pending[n] = func(seq uint64, err error) {
+		telemetry.End(waiting, err)
+		done(seq, err)
+	}
 	c.mu.Unlock()
 
 	r.N, r.Epoch, r.At = n, epoch, time.Now().UnixMilli()
+	_, writing := telemetry.Step(ctx, "event log write")
+	began := time.Now()
 	w.log.Append(id, r.Encode(), func(_ int64, err error) {
+		telemetry.End(writing, err)
 		if err == nil {
+			telemetry.LogSeconds.Observe(time.Since(began).Seconds())
 			return // answered when we read it back
 		}
 		slog.Warn("append failed", "chunk", id, "err", err)
@@ -454,8 +465,10 @@ func (w *World) save(ctx context.Context, id int) error {
 	// A frozen owner may wake up here and replace a newer snapshot with its older
 	// one. That is safe: an older snapshot just means more of the log to replay.
 	if err := w.store.Put(ctx, key(id), snapshot.Encode(snapshot.Chunk{Seq: seq, Epoch: epoch, Extra: extra, Pixels: px})); err != nil {
+		telemetry.Snapshots.WithLabelValues("failed").Inc()
 		return err
 	}
+	telemetry.Snapshots.WithLabelValues("saved").Inc()
 	c.saved = seq
 	return nil
 }
@@ -486,6 +499,16 @@ func (w *World) SaveEvery(ctx context.Context, every time.Duration) {
 		}
 		cancel()
 	}
+}
+
+// Count reports how many chunks are being served.
+func (w *World) Count() (n int) {
+	for id := range w.chunks {
+		if w.Serving(id) {
+			n++
+		}
+	}
+	return n
 }
 
 // Snapshot returns the whole canvas, for a server that owns every chunk.

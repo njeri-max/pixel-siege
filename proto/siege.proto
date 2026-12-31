@@ -66,6 +66,7 @@ message PlaceRequest {
   uint32 y = 3;
   uint32 team = 4;
   string player = 5; // an ID the gateway has already checked
+  string trace = 6;  // set for the few pixels we follow through the system
 }
 
 message PlaceReply {

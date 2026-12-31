@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"github.com/njeri-max/pixel-siege/internal/item"
 	"github.com/njeri-max/pixel-siege/internal/limit"
 	"github.com/njeri-max/pixel-siege/internal/pb"
+	"github.com/njeri-max/pixel-siege/internal/telemetry"
 )
 
 // purchases keeps one player from burying the shop in requests.
@@ -86,7 +88,9 @@ func (s *Server) buy(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 	defer cancel()
+	ctx, journey := telemetry.Begin(ctx, "buy", attribute.String("item", req.Item))
 	got, err := s.Shop.Buy(ctx, &pb.BuyRequest{Player: p.ID, Id: req.ID, Item: req.Item, X: req.X, Y: req.Y, Team: req.Team})
+	telemetry.End(journey, err)
 	if err != nil {
 		code := map[codes.Code]int{codes.InvalidArgument: 400, codes.FailedPrecondition: 402, codes.AlreadyExists: 409}[status.Code(err)]
 		if code == 0 {

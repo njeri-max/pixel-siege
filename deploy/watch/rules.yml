@@ -1,0 +1,38 @@
+# The promise (SLO): 99% of the pixels people paint are saved within 250 ms.
+#
+# Running out of ink or hitting a shield is part of the game, so it does not count.
+# A pixel we refused, lost or were slow with does.
+groups:
+  - name: promise
+    rules:
+      - record: siege:pixels:rate1m
+        expr: sum(rate(siege_pixels_total{result=~"saved|offline|failed"}[1m]))
+      - record: siege:bad_share:1m
+        expr: 1 - (sum(rate(siege_pixel_seconds_bucket{le="0.25"}[1m])) / sum(rate(siege_pixels_total{result=~"saved|offline|failed"}[1m])))
+      - record: siege:bad_share:5m
+        expr: 1 - (sum(rate(siege_pixel_seconds_bucket{le="0.25"}[5m])) / sum(rate(siege_pixels_total{result=~"saved|offline|failed"}[5m])))
+      - record: siege:bad_share:1h
+        expr: 1 - (sum(rate(siege_pixel_seconds_bucket{le="0.25"}[1h])) / sum(rate(siege_pixels_total{result=~"saved|offline|failed"}[1h])))
+
+      # The error budget is the 1% that may go wrong. At a burn rate of 1 it lasts
+      # exactly as long as planned; at 14 it is gone in a fourteenth of the time.
+      # Both windows must agree: the long one ignores blips, and the short one makes
+      # the alert stop soon after the problem does.
+      - alert: BurningTheErrorBudget
+        expr: siege:bad_share:5m > 14 * 0.01 and siege:bad_share:1m > 14 * 0.01
+        labels: { severity: page }
+        annotations:
+          summary: "Too many pixels are refused or slow ({{ $value | humanizePercentage }} in 5 minutes)"
+
+  - name: causes
+    rules:
+      - alert: ChunksWithoutAnOwner
+        expr: sum(siege_chunks) < 64
+        for: 15s
+        labels: { severity: page }
+        annotations: { summary: "Part of the canvas has had no server for 15 seconds" }
+      - alert: FallingBehind
+        expr: siege_behind > 5000 and delta(siege_behind[1m]) > 0
+        for: 1m
+        labels: { severity: ticket }
+        annotations: { summary: "{{ $labels.service }} counts more slowly than people paint" }

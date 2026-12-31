@@ -1,0 +1,16 @@
+# Jaeger keeps traces in memory, and only the latest few thousand.
+service:
+  extensions: [jaeger_storage, jaeger_query]
+  pipelines:
+    traces: { receivers: [otlp], processors: [batch], exporters: [jaeger_storage_exporter] }
+extensions:
+  jaeger_storage:
+    backends: { recent: { memory: { max_traces: 5000 } } }
+  jaeger_query:
+    storage: { traces: recent }
+receivers:
+  otlp: { protocols: { grpc: { endpoint: "0.0.0.0:4317" } } }
+processors:
+  batch:
+exporters:
+  jaeger_storage_exporter: { trace_storage: recent }

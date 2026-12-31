@@ -27,6 +27,7 @@ import (
 	"github.com/njeri-max/pixel-siege/internal/node"
 	"github.com/njeri-max/pixel-siege/internal/pb"
 	"github.com/njeri-max/pixel-siege/internal/snapshot"
+	"github.com/njeri-max/pixel-siege/internal/telemetry"
 	"github.com/njeri-max/pixel-siege/internal/world"
 )
 
@@ -42,10 +43,12 @@ var (
 	bucket  = flag.String("bucket", "snapshots", "S3 bucket for snapshots")
 	redis   = flag.String("redis", "127.0.0.1:6379", "Redis address")
 	every   = flag.Duration("snapshot-every", 10*time.Second, "time between snapshots")
+	metrics = flag.String("metrics", "", "address to serve metrics on (empty: none)")
 )
 
 func main() {
 	flag.Parse()
+	defer telemetry.Start("canvas", *metrics)()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx); err != nil {
@@ -84,7 +87,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	srv := grpc.NewServer(grpc.KeepaliveEnforcementPolicy(
+	srv := grpc.NewServer(grpc.UnaryInterceptor(telemetry.Server), grpc.KeepaliveEnforcementPolicy(
 		keepalive.EnforcementPolicy{MinTime: cluster.Keepalive / 2, PermitWithoutStream: true}))
 	pb.RegisterCanvasServer(srv, &node.Server{World: w})
 
@@ -96,6 +99,11 @@ func run(ctx context.Context) error {
 	var wg sync.WaitGroup
 	wg.Go(func() { stop(w.Run(live)); leave() })
 	wg.Go(func() { stop(srv.Serve(lis)); leave() })
+	wg.Go(func() {
+		for ; live.Err() == nil; time.Sleep(time.Second) {
+			telemetry.Chunks.Set(float64(w.Count()))
+		}
+	})
 	wg.Go(func() { w.SaveEvery(live, *every) })
 	wg.Go(func() { out.Run(live, 50*time.Millisecond) })
 	slog.Info("canvas node is up", "node", *name, "addr", *reach)

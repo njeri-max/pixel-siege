@@ -560,6 +560,7 @@ type PlaceRequest struct {
 	Y             uint32                 `protobuf:"varint,3,opt,name=y,proto3" json:"y,omitempty"`
 	Team          uint32                 `protobuf:"varint,4,opt,name=team,proto3" json:"team,omitempty"`
 	Player        string                 `protobuf:"bytes,5,opt,name=player,proto3" json:"player,omitempty"` // an ID the gateway has already checked
+	Trace         string                 `protobuf:"bytes,6,opt,name=trace,proto3" json:"trace,omitempty"`   // set for the few pixels we follow through the system
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -625,6 +626,13 @@ func (x *PlaceRequest) GetTeam() uint32 {
 func (x *PlaceRequest) GetPlayer() string {
 	if x != nil {
 		return x.Player
+	}
+	return ""
+}
+
+func (x *PlaceRequest) GetTrace() string {
+	if x != nil {
+		return x.Trace
 	}
 	return ""
 }
@@ -1015,13 +1023,14 @@ const file_siege_proto_rawDesc = "" +
 	"\x01y\x18\x02 \x01(\rR\x01y\x12\f\n" +
 	"\x01r\x18\x03 \x01(\rR\x01r\x12\x12\n" +
 	"\x04team\x18\x04 \x01(\rR\x04team\x12\x17\n" +
-	"\aleft_ms\x18\x05 \x01(\x03R\x06leftMs\"f\n" +
+	"\aleft_ms\x18\x05 \x01(\x03R\x06leftMs\"|\n" +
 	"\fPlaceRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\f\n" +
 	"\x01x\x18\x02 \x01(\rR\x01x\x12\f\n" +
 	"\x01y\x18\x03 \x01(\rR\x01y\x12\x12\n" +
 	"\x04team\x18\x04 \x01(\rR\x04team\x12\x16\n" +
-	"\x06player\x18\x05 \x01(\tR\x06player\"D\n" +
+	"\x06player\x18\x05 \x01(\tR\x06player\x12\x14\n" +
+	"\x05trace\x18\x06 \x01(\tR\x05trace\"D\n" +
 	"\n" +
 	"PlaceReply\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x10\n" +
