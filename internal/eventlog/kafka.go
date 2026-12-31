@@ -1,0 +1,141 @@
+package eventlog
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kerr"
+	"github.com/twmb/franz-go/pkg/kgo"
+)
+
+// Kafka stores the log in a Kafka-compatible broker such as Redpanda.
+type Kafka struct {
+	brokers    []string
+	topic      string
+	partitions int
+	producer   *kgo.Client
+}
+
+// OpenKafka connects and creates the topic if needed, retrying until ctx ends
+// so that services may start in any order.
+func OpenKafka(ctx context.Context, brokers []string, topic string, partitions int) (*Kafka, error) {
+	producer, err := kgo.NewClient(
+		kgo.SeedBrokers(brokers...),
+		kgo.RecordPartitioner(kgo.ManualPartitioner()),
+		// The client is idempotent by default, so its internal retries can
+		// neither duplicate nor reorder records.
+		kgo.RequiredAcks(kgo.AllISRAcks()),
+		// Wait briefly so many players' pixels share one write to disk.
+		kgo.ProducerLinger(2*time.Millisecond),
+		kgo.RecordDeliveryTimeout(10*time.Second),
+	)
+	if err != nil {
+		return nil, err
+	}
+	k := &Kafka{brokers: brokers, topic: topic, partitions: partitions, producer: producer}
+	for {
+		err = k.ensureTopic(ctx)
+		if err == nil {
+			return k, nil
+		}
+		select {
+		case <-ctx.Done():
+			producer.Close()
+			return nil, fmt.Errorf("event log not reachable: %w", err)
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+func (k *Kafka) ensureTopic(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	adm := kadm.NewClient(k.producer)
+	forever := "-1" // the full history is what makes replay possible
+	_, err := adm.CreateTopic(ctx, int32(k.partitions), 1, map[string]*string{
+		"retention.ms": &forever, "retention.bytes": &forever,
+	}, k.topic)
+	if err != nil && !errors.Is(err, kerr.TopicAlreadyExists) {
+		return err
+	}
+	topics, err := adm.ListTopics(ctx, k.topic)
+	if err != nil {
+		return err
+	}
+	if err := topics.Error(); err != nil {
+		return err
+	}
+	if n := len(topics[k.topic].Partitions); n != k.partitions {
+		return fmt.Errorf("topic %s has %d partitions, want %d", k.topic, n, k.partitions)
+	}
+	return nil
+}
+
+func (k *Kafka) Append(p int, data []byte, done func(int64, error)) {
+	rec := &kgo.Record{Topic: k.topic, Partition: int32(p), Value: data}
+	// TryProduce fails at once when the send buffer is full instead of blocking.
+	k.producer.TryProduce(context.Background(), rec, func(r *kgo.Record, err error) {
+		done(r.Offset, err)
+	})
+}
+
+func (k *Kafka) Bounds(ctx context.Context) (start, end []int64, err error) {
+	adm := kadm.NewClient(k.producer)
+	read := func(list func(context.Context, ...string) (kadm.ListedOffsets, error)) ([]int64, error) {
+		listed, err := list(ctx, k.topic)
+		if err != nil {
+			return nil, err
+		}
+		if err := listed.Error(); err != nil {
+			return nil, err
+		}
+		out := make([]int64, k.partitions)
+		for p := range out {
+			o, ok := listed.Lookup(k.topic, int32(p))
+			if !ok {
+				return nil, fmt.Errorf("no offset for partition %d", p)
+			}
+			out[p] = o.Offset
+		}
+		return out, nil
+	}
+	if start, err = read(adm.ListStartOffsets); err != nil {
+		return nil, nil, err
+	}
+	end, err = read(adm.ListEndOffsets)
+	return start, end, err
+}
+
+func (k *Kafka) Tail(ctx context.Context, from []int64, fn func(int, int64, []byte)) error {
+	offsets := make(map[int32]kgo.Offset, len(from))
+	for p, o := range from {
+		offsets[int32(p)] = kgo.NewOffset().At(o)
+	}
+	consumer, err := kgo.NewClient(
+		kgo.SeedBrokers(k.brokers...),
+		kgo.ConsumePartitions(map[string]map[int32]kgo.Offset{k.topic: offsets}),
+		// If our position no longer exists, stop. Silently jumping elsewhere
+		// would leave this server with a different world from everyone else.
+		kgo.ConsumeResetOffset(kgo.NoResetOffset()),
+	)
+	if err != nil {
+		return err
+	}
+	defer consumer.Close()
+	for {
+		fetches := consumer.PollFetches(ctx)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		// Broker outages are retried inside the client; what reaches us is fatal.
+		if err := fetches.Err(); err != nil {
+			return fmt.Errorf("reading event log: %w", err)
+		}
+		fetches.EachRecord(func(r *kgo.Record) { fn(int(r.Partition), r.Offset, r.Value) })
+	}
+}
+
+func (k *Kafka) Close() { k.producer.Close() }

@@ -1,7 +1,8 @@
-// Package canvas holds the authoritative pixel state of the world.
+// Package canvas holds the current pixels of the world in memory.
 //
-// The world is split into square chunks. A chunk is the unit of locking today
-// and becomes the unit of sharding, logging and failover in later milestones.
+// It is a view, not the truth: the event log is the truth, and a canvas can
+// always be rebuilt by applying the log in order. The world is split into square
+// chunks, and each chunk has its own lock and its own partition in the log.
 package canvas
 
 import (
@@ -22,8 +23,9 @@ var (
 	ErrBadTeam     = errors.New("unknown team")
 )
 
-// Event records one accepted pixel. Seq increases by one per chunk, so events
-// in the same chunk have a total order; events in different chunks do not.
+// Event is one pixel read back from the log. Seq is the event's position in its
+// chunk's partition plus one, so it is also the next position to read. Events in
+// the same chunk have a total order; events in different chunks do not.
 type Event struct {
 	Chunk int
 	Seq   uint64
@@ -48,27 +50,63 @@ func ChunkOf(x, y int) int { return (y/ChunkSize)*PerSide + x/ChunkSize }
 
 func offset(x, y int) int { return (y%ChunkSize)*ChunkSize + x%ChunkSize }
 
-// Place applies a pixel. commit runs while the chunk is still locked, so
-// observers receive a chunk's events in exactly the order they were applied.
-// It must not block.
-func (c *Canvas) Place(x, y int, team uint8, commit func(Event)) (Event, error) {
+// Validate reports whether a pixel may be written to the log.
+func Validate(x, y int, team uint8) error {
 	if x < 0 || y < 0 || x >= Size || y >= Size {
-		return Event{}, ErrOutOfBounds
+		return ErrOutOfBounds
 	}
 	if team < 1 || team > Teams {
-		return Event{}, ErrBadTeam
+		return ErrBadTeam
 	}
-	id := ChunkOf(x, y)
-	ch := &c.chunks[id]
+	return nil
+}
+
+// Apply moves a chunk forward by one event. Events it has already seen are
+// ignored, which makes replaying the log safe. An invalid event advances the
+// chunk without painting, so one bad record cannot block recovery.
+//
+// commit runs while the chunk is still locked, so observers receive events in
+// exactly the order they were applied. It must not block.
+func (c *Canvas) Apply(ev Event, commit func(Event)) {
+	ch := &c.chunks[ev.Chunk]
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
-	ch.seq++
-	ch.px[offset(x, y)] = team
-	ev := Event{Chunk: id, Seq: ch.seq, X: x, Y: y, Team: team}
+	if ev.Seq <= ch.seq {
+		return
+	}
+	ch.seq = ev.Seq
+	if Validate(ev.X, ev.Y, ev.Team) != nil || ChunkOf(ev.X, ev.Y) != ev.Chunk {
+		return
+	}
+	ch.px[offset(ev.X, ev.Y)] = ev.Team
 	if commit != nil {
 		commit(ev)
 	}
-	return ev, nil
+}
+
+// Seq returns how far a chunk has got through its log.
+func (c *Canvas) Seq(id int) uint64 {
+	ch := &c.chunks[id]
+	ch.mu.RLock()
+	defer ch.mu.RUnlock()
+	return ch.seq
+}
+
+// Export copies one chunk together with the log position it reflects.
+func (c *Canvas) Export(id int) (seq uint64, px []byte) {
+	ch := &c.chunks[id]
+	ch.mu.RLock()
+	defer ch.mu.RUnlock()
+	return ch.seq, append([]byte(nil), ch.px[:]...)
+}
+
+// Restore replaces one chunk. px must hold ChunkSize*ChunkSize bytes.
+func (c *Canvas) Restore(id int, seq uint64, px []byte) {
+	ch := &c.chunks[id]
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	ch.seq = seq
+	copy(ch.px[:], px)
 }
 
 // Snapshot copies the world in row-major order, one byte per pixel. Each chunk

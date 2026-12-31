@@ -13,18 +13,19 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/njeri-max/pixel-siege/internal/canvas"
 	"github.com/njeri-max/pixel-siege/internal/hub"
+	"github.com/njeri-max/pixel-siege/internal/world"
 )
 
 const (
-	outboxSize   = 64
+	outboxSize   = 256
+	maxInFlight  = 64 // pixels one player may have waiting on the log
 	writeTimeout = 5 * time.Second
 	pingEvery    = 20 * time.Second
 )
 
 type Server struct {
-	Canvas *canvas.Canvas
+	World  *world.World
 	Hub    *hub.Hub
 	WebDir string // built frontend; empty disables static files
 }
@@ -55,19 +56,33 @@ func (r Reply) message() hub.Message {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
-	mux.HandleFunc("GET /api/canvas", s.getCanvas)
-	mux.HandleFunc("GET /ws", s.socket)
+	mux.HandleFunc("GET /readyz", s.whenReady(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ready") }))
+	mux.HandleFunc("GET /api/canvas", s.whenReady(s.getCanvas))
+	mux.HandleFunc("GET /ws", s.whenReady(s.socket))
 	if s.WebDir != "" {
 		mux.Handle("GET /", http.FileServer(http.Dir(s.WebDir)))
 	}
 	return mux
 }
 
+// whenReady refuses requests while the world is still being recovered. An honest
+// "try again" is better than showing a half-loaded canvas.
+func (s *Server) whenReady(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.World.Ready() {
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "recovering the world", http.StatusServiceUnavailable)
+			return
+		}
+		next(w, r)
+	}
+}
+
 func (s *Server) getCanvas(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Vary", "Accept-Encoding")
-	snap := s.Canvas.Snapshot()
+	snap := s.World.Canvas.Snapshot()
 	if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
 		w.Write(snap)
 		return
@@ -96,28 +111,44 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		writeLoop(ctx, conn, client)
 	}()
 
+	// Placing waits for the disk, so pixels are pipelined: many can be in flight
+	// at once. At the limit we stop reading, which slows the sender down.
+	slots := make(chan struct{}, maxInFlight)
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
 			return
 		}
-		client.Send(s.handle(data).message())
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		s.handle(data, func(r Reply) {
+			client.Send(r.message())
+			<-slots
+		})
 	}
 }
 
-func (s *Server) handle(data []byte) Reply {
+// handle calls reply exactly once, possibly later and from another goroutine.
+func (s *Server) handle(data []byte, reply func(Reply)) {
 	var req Request
 	if err := json.Unmarshal(data, &req); err != nil {
-		return Reply{T: "err", Msg: "malformed message"}
+		reply(Reply{T: "err", Msg: "malformed message"})
+		return
 	}
 	if req.T != "place" {
-		return Reply{T: "err", ID: req.ID, Msg: "unknown message type"}
+		reply(Reply{T: "err", ID: req.ID, Msg: "unknown message type"})
+		return
 	}
-	ev, err := s.Canvas.Place(req.X, req.Y, req.Team, s.Hub.Publish)
-	if err != nil {
-		return Reply{T: "err", ID: req.ID, Msg: err.Error()}
-	}
-	return Reply{T: "ack", ID: req.ID, Seq: ev.Seq}
+	s.World.Place(req.X, req.Y, req.Team, func(seq uint64, err error) {
+		if err != nil {
+			reply(Reply{T: "err", ID: req.ID, Msg: err.Error()})
+			return
+		}
+		reply(Reply{T: "ack", ID: req.ID, Seq: seq})
+	})
 }
 
 // writeLoop is the only goroutine that writes to the connection.

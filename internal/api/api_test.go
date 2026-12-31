@@ -12,14 +12,22 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/njeri-max/pixel-siege/internal/canvas"
+	"github.com/njeri-max/pixel-siege/internal/eventlog"
 	"github.com/njeri-max/pixel-siege/internal/hub"
+	"github.com/njeri-max/pixel-siege/internal/snapshot"
+	"github.com/njeri-max/pixel-siege/internal/world"
 )
 
 func start(t *testing.T) (*httptest.Server, context.Context) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
-	s := &Server{Canvas: canvas.New(), Hub: hub.New()}
+	h := hub.New()
+	s := &Server{Hub: h, World: world.New(eventlog.NewMemory(canvas.NumChunks), &snapshot.Memory{}, h.Publish)}
+	go s.World.Run(ctx)
+	for !s.World.Ready() {
+		time.Sleep(time.Millisecond)
+	}
 	go s.Hub.Run(ctx, 5*time.Millisecond)
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
@@ -89,6 +97,17 @@ func TestBadMessagesGetErrorsNotDisconnects(t *testing.T) {
 		json.Unmarshal(read(t, ctx, c, websocket.MessageText), &r)
 		if r.T != "err" || r.Msg == "" {
 			t.Errorf("%s -> %+v", msg, r)
+		}
+	}
+}
+
+func TestRefusesPlayersWhileRecovering(t *testing.T) {
+	s := &Server{Hub: hub.New(), World: world.New(eventlog.NewMemory(canvas.NumChunks), &snapshot.Memory{}, nil)}
+	for path, want := range map[string]int{"/healthz": 200, "/readyz": 503, "/api/canvas": 503, "/ws": 503} {
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != want {
+			t.Errorf("%s = %d, want %d", path, rec.Code, want)
 		}
 	}
 }

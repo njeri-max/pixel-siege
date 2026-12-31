@@ -9,8 +9,8 @@ before it, and comes with a short lesson and an experiment to try.
 | # | Milestone | Concepts | Status |
 |---|---|---|---|
 | 1 | [Playable game](docs/01-playable.md) | WebSockets, fan-out, batching, backpressure, write ordering | Done |
-| 2 | Durable | Event log, snapshots, crash recovery | Next |
-| 3 | Scaled out | Sharding, consistent hashing, gRPC, load balancing | Planned |
+| 2 | [Durable](docs/02-durable.md) | Event log, snapshots, crash recovery, group commit | Done |
+| 3 | Scaled out | Sharding, consistent hashing, gRPC, load balancing | Next |
 | 4 | Self-healing | Leases, failover, fencing | Planned |
 | 5 | Fast and fair | Caching, rate limiting, auth, leaderboards | Planned |
 | 6 | Shop | Transactions, sagas, outbox, idempotency | Planned |
@@ -20,12 +20,21 @@ before it, and comes with a short lesson and an experiment to try.
 
 ## Play
 
-You need Go 1.26+ and Node 22+.
+**The full system** needs Docker and docker-compose. On a Mac, Colima works:
+`colima start --cpu 4 --memory 3`.
 
 ```sh
-make run     # then open http://127.0.0.1:8080
-make bots    # in a second terminal: 40 bots join the fight
+make up      # then open http://127.0.0.1:8080
+make down    # stop it; your canvas is kept
 ```
+
+**Without Docker** you need Go 1.26+ and Node 22+. The canvas is lost on exit.
+
+```sh
+make run
+```
+
+**Bring in opponents** with `make bots` in a second terminal (needs Go).
 
 Drag to paint, scroll to zoom, hold Space and drag to move. Open two windows on
 different teams to see updates travel between them.
@@ -34,7 +43,8 @@ different teams to see updates travel between them.
 
 ```sh
 make test                 # vet and race-checked tests
+make crash                # kill the server and event log mid-game, count lost pixels
 cd web && npm run dev     # UI with hot reload, using the server on :8080
 ```
 
-The server listens on localhost only. Pass `-addr :8080` to let other devices join.
+Everything listens on localhost only.

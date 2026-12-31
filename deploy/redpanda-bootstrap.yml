@@ -1,0 +1,1 @@
+write_caching_default: "disabled"  # acknowledge only after the disk flush; topics cannot override it

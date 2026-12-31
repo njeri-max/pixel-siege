@@ -1,0 +1,60 @@
+# Everything binds to 127.0.0.1, so nothing is reachable from other machines.
+name: pixel-siege
+
+x-s3-keys: &s3-keys
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:-siege}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:-siege-local-only}
+
+services:
+  # Event log. This image is set up for speed: by default it skips fsync and
+  # acknowledges writes still in memory, which loses pixels in a crash. The
+  # --unsafe-bypass-fsync flag and the bootstrap file turn both off.
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda@sha256:ba4172f2ca0b196344b96a41e0ce557ddd3fab46523b0724df313ab87886ecdd
+    command:
+      - redpanda
+      - start
+      - --smp=1
+      - --memory=600M
+      - --reserve-memory=0M
+      - --overprovisioned
+      - --unsafe-bypass-fsync=false
+      - --node-id=0
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://127.0.0.1:19092
+      - --rpc-addr=0.0.0.0:33145
+      - --advertise-rpc-addr=redpanda:33145
+    ports: ["127.0.0.1:19092:19092"]
+    volumes:
+      - redpanda:/var/lib/redpanda/data
+      - ./redpanda-bootstrap.yml:/etc/redpanda/.bootstrap.yaml:ro
+    mem_limit: 900m
+    healthcheck:
+      test: ["CMD", "rpk", "cluster", "health", "--exit-when-healthy"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  # Object storage for snapshots, speaking the S3 protocol.
+  storage:
+    image: chrislusf/seaweedfs@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
+    command: server -dir=/data -s3 -ip.bind=0.0.0.0 -master.volumeSizeLimitMB=64
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:-siege}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:-siege-local-only}
+    ports: ["127.0.0.1:8333:8333"]
+    volumes: ["storage:/data"]
+    mem_limit: 400m
+
+  server:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    command: ["-addr", ":8080", "-brokers", "redpanda:9092", "-s3", "storage:8333"]
+    environment: *s3-keys
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on: [redpanda, storage]
+    restart: unless-stopped
+    mem_limit: 256m
+
+volumes:
+  redpanda:
+  storage:
