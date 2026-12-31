@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"github.com/njeri-max/pixel-siege/internal/api"
+	"github.com/njeri-max/pixel-siege/internal/auth"
 	"github.com/njeri-max/pixel-siege/internal/canvas"
 	"github.com/njeri-max/pixel-siege/internal/eventlog"
 	"github.com/njeri-max/pixel-siege/internal/hub"
+	"github.com/njeri-max/pixel-siege/internal/limit"
 	"github.com/njeri-max/pixel-siege/internal/snapshot"
 	"github.com/njeri-max/pixel-siege/internal/world"
 )
@@ -28,7 +30,12 @@ func main() {
 
 	h, batch := hub.New(), &hub.Batch{}
 	w := world.New(eventlog.NewMemory(canvas.NumChunks), &snapshot.Memory{}, world.Hooks{Pixel: batch.Add})
-	s := &api.Server{World: w, Hub: h, WebDir: *web}
+	signer, err := auth.NewSigner(auth.RandomKey())
+	if err != nil {
+		slog.Error("cannot start", "err", err)
+		os.Exit(1)
+	}
+	s := &api.Server{World: w, Hub: h, WebDir: *web, Auth: signer, Limits: limit.NewMemory(), Ink: api.Ink}
 	go w.Run(ctx)
 	w.OwnAll(ctx, 1) // cannot fail with an empty log in memory
 	go func() {

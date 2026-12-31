@@ -1,13 +1,15 @@
 export const SIZE = 1024;
 const UPDATE_BYTES = 5;
 
-type Reply = { t: "ack" | "err" | "online"; id?: string; msg?: string; n?: number };
+type Reply = { t: "hello" | "ack" | "err" | "online"; id?: string; msg?: string; n?: number; ink?: number };
 
 export interface Handlers {
   world(px: Uint8Array): void;
   pixel(x: number, y: number, team: number): void;
   rejected(id: string, msg: string): void;
   acked(id: string): void;
+  /** The server's count of our ink, as it was when it handled pixel id. */
+  ink(left: number, id?: string): void;
   online(n: number): void;
   status(up: boolean): void;
 }
@@ -25,6 +27,10 @@ export class Net {
     this.ws.send(JSON.stringify({ t: "place", id, x, y, team }));
     return true;
   }
+
+  /** Connects again at once, so the server sees who we are now. */
+  rejoin() { this.attempt = 0; this.now = true; this.ws?.close(); }
+  private now = false;
 
   private connect() {
     const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
@@ -60,9 +66,11 @@ export class Net {
         return;
       }
       const r: Reply = JSON.parse(data);
+      if (r.t === "hello") { this.on.ink(r.ink ?? 0); return; }
       if (r.t === "online") this.on.online(r.n ?? 0);
       else if (r.t === "err") this.on.rejected(r.id ?? "", r.msg ?? "rejected");
       else this.on.acked(r.id ?? "");
+      if (r.ink !== undefined) this.on.ink(r.ink, r.id);
     };
 
     ws.onclose = () => {
@@ -70,7 +78,8 @@ export class Net {
       this.on.status(false);
       // Jitter stops every player reconnecting in the same instant.
       const wait = Math.min(10_000, 500 * 2 ** this.attempt++) * (0.5 + Math.random() / 2);
-      setTimeout(() => this.connect(), wait);
+      setTimeout(() => this.connect(), this.now ? 0 : wait);
+      this.now = false;
     };
   }
 

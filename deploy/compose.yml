@@ -42,7 +42,8 @@ services:
     volumes: ["storage:/data"]
     mem_limit: 400m
 
-  # Live updates between canvas nodes and gateways. Nothing here needs saving.
+  # Live updates, ink and leaderboards. Nothing here needs saving: ink refills in
+  # seconds and the leaderboards can be counted again from the event log.
   redis:
     image: valkey/valkey@sha256:082126f460d612af52b7266ca1b20e870a2f03487c680fabd1d6c053f6d2d6b1
     command: valkey-server --save "" --appendonly no
@@ -69,6 +70,7 @@ services:
     image: pixel-siege:local
     entrypoint: ["/bin/canvas", "-brokers=redpanda:9092", "-s3=storage:8333", "-redis=redis:6379", "-etcd=etcd:2379"]
     environment:
+      GOMEMLIMIT: 100MiB # Go tidies up harder when it gets near mem_limit
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-siege}
       S3_SECRET_KEY: ${S3_SECRET_KEY:-siege-local-only}
     depends_on: [redpanda, storage, redis, etcd]
@@ -78,9 +80,22 @@ services:
 
   gateway:
     image: pixel-siege:local
-    entrypoint: ["/bin/gateway", "-addr=:8080", "-web=/web", "-redis=redis:6379", "-etcd=etcd:2379"]
+    entrypoint: ["/bin/gateway", "-addr=:8080", "-web=/web", "-behind-proxy", "-redis=redis:6379", "-etcd=etcd:2379"]
+    environment:
+      GOMEMLIMIT: 100MiB
+      TOKEN_KEY: ${TOKEN_KEY:-} # signs players' name tags; `make up` creates it
     depends_on: [redis, etcd, canvas]
     scale: ${GATEWAY:-2}
+    restart: unless-stopped
+    mem_limit: 128m
+
+  # Reads the event log and keeps the leaderboards. The game runs fine without it.
+  scores:
+    image: pixel-siege:local
+    entrypoint: ["/bin/scores", "-brokers=redpanda:9092", "-redis=redis:6379"]
+    environment:
+      GOMEMLIMIT: 100MiB
+    depends_on: [redpanda, redis, canvas]
     restart: unless-stopped
     mem_limit: 128m
 

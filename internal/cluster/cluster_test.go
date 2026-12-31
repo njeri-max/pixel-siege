@@ -82,7 +82,7 @@ func TestClusterActsAsOneCanvas(t *testing.T) {
 
 	place := func(id int, team uint8) error {
 		done := make(chan error, 1)
-		c.Place(id%canvas.PerSide*canvas.ChunkSize+1, id/canvas.PerSide*canvas.ChunkSize+2, team,
+		c.Place("tester", id%canvas.PerSide*canvas.ChunkSize+1, id/canvas.PerSide*canvas.ChunkSize+2, team,
 			func(_ uint64, err error) { done <- err })
 		select {
 		case err := <-done:
@@ -170,7 +170,7 @@ func TestFrozenNodeDoesNotHoldPlayersUp(t *testing.T) {
 	answers := make(chan error, n)
 	begin := time.Now()
 	for i := range n {
-		c.Place(i%canvas.Size, 0, 1, func(_ uint64, err error) { answers <- err })
+		c.Place("tester", i%canvas.Size, 0, 1, func(_ uint64, err error) { answers <- err })
 	}
 	if took := time.Since(begin); took > patience/2 {
 		t.Errorf("placing blocked for %v", took)
@@ -187,7 +187,7 @@ func TestFrozenNodeDoesNotHoldPlayersUp(t *testing.T) {
 	}
 
 	// By now the node is known to be silent, so nobody waits for it any more.
-	c.Place(0, 0, 1, func(_ uint64, err error) { answers <- err })
+	c.Place("tester", 0, 0, 1, func(_ uint64, err error) { answers <- err })
 	select {
 	case <-answers:
 	default:

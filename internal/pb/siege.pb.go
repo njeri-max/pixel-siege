@@ -27,6 +27,7 @@ type PlaceRequest struct {
 	X             uint32                 `protobuf:"varint,2,opt,name=x,proto3" json:"x,omitempty"`
 	Y             uint32                 `protobuf:"varint,3,opt,name=y,proto3" json:"y,omitempty"`
 	Team          uint32                 `protobuf:"varint,4,opt,name=team,proto3" json:"team,omitempty"`
+	Player        string                 `protobuf:"bytes,5,opt,name=player,proto3" json:"player,omitempty"` // an ID the gateway has already checked
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -87,6 +88,13 @@ func (x *PlaceRequest) GetTeam() uint32 {
 		return x.Team
 	}
 	return 0
+}
+
+func (x *PlaceRequest) GetPlayer() string {
+	if x != nil {
+		return x.Player
+	}
+	return ""
 }
 
 type PlaceReply struct {
@@ -438,12 +446,13 @@ var File_siege_proto protoreflect.FileDescriptor
 
 const file_siege_proto_rawDesc = "" +
 	"\n" +
-	"\vsiege.proto\x12\bsiege.v1\"N\n" +
+	"\vsiege.proto\x12\bsiege.v1\"f\n" +
 	"\fPlaceRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\f\n" +
 	"\x01x\x18\x02 \x01(\rR\x01x\x12\f\n" +
 	"\x01y\x18\x03 \x01(\rR\x01y\x12\x12\n" +
-	"\x04team\x18\x04 \x01(\rR\x04team\"D\n" +
+	"\x04team\x18\x04 \x01(\rR\x04team\x12\x16\n" +
+	"\x06player\x18\x05 \x01(\tR\x06player\"D\n" +
 	"\n" +
 	"PlaceReply\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x10\n" +

@@ -16,17 +16,23 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/minio/minio-go/v7"
+	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"github.com/njeri-max/pixel-siege/internal/api"
+	"github.com/njeri-max/pixel-siege/internal/auth"
+	"github.com/njeri-max/pixel-siege/internal/bus"
 	"github.com/njeri-max/pixel-siege/internal/canvas"
 	"github.com/njeri-max/pixel-siege/internal/coord"
 	"github.com/njeri-max/pixel-siege/internal/hub"
@@ -50,6 +56,9 @@ type game struct {
 	topic string
 	addrs map[string]string
 	procs map[string]*exec.Cmd
+	key   string      // signs name tags
+	ink   string      // plenty, as these tests want to paint fast
+	tag   http.Header // of the player who paints
 
 	mu         sync.Mutex
 	next       int
@@ -71,11 +80,11 @@ func newGame(t *testing.T) *game {
 	// A new topic and bucket per run: every pixel starts blank, so finding it
 	// painted later can only mean that it survived.
 	g := &game{t: t, bin: t.TempDir(), topic: "crash-" + strconv.FormatInt(time.Now().UnixNano(), 36),
-		addrs: map[string]string{}, procs: map[string]*exec.Cmd{}, acked: map[int]uint8{}}
+		key: auth.RandomKey(), ink: "1000000", addrs: map[string]string{}, procs: map[string]*exec.Cmd{}, acked: map[int]uint8{}}
 	if out, err := exec.Command("go", "build", "-o", g.bin, "../cmd/...").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
-	for _, n := range append([]string{"gateway"}, names...) {
+	for _, n := range append([]string{"gateway", "gateway-2"}, names...) {
 		l, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
@@ -92,9 +101,10 @@ func newGame(t *testing.T) *game {
 			return
 		}
 		defer c.Close()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		kadm.NewClient(c).DeleteTopics(ctx, g.topic)
+		g.tidy(ctx)
 	})
 	for _, n := range names {
 		g.start(n)
@@ -102,6 +112,27 @@ func newGame(t *testing.T) *game {
 	g.start("gateway")
 	g.settled()
 	return g
+}
+
+// tidy removes what a game stored. Every bucket reserves space even when nearly
+// empty, so leaving them behind fills the storage after a few dozen games.
+func (g *game) tidy(ctx context.Context) {
+	rdb := bus.Connect(redis)
+	defer rdb.Close()
+	if keys, err := rdb.Keys(ctx, g.topic+":*").Result(); err == nil && len(keys) > 0 {
+		rdb.Del(ctx, keys...)
+	}
+	c, err := minio.New(storage, &minio.Options{Creds: credentials.NewStaticV4(os.Getenv("S3_ACCESS_KEY"), os.Getenv("S3_SECRET_KEY"), "")})
+	if err != nil {
+		g.t.Error(err)
+		return
+	}
+	for o := range c.ListObjects(ctx, g.topic, minio.ListObjectsOptions{Recursive: true}) {
+		c.RemoveObject(ctx, g.topic, o.Key, minio.RemoveObjectOptions{})
+	}
+	if err := c.RemoveBucket(ctx, g.topic); err != nil {
+		g.t.Error("could not remove the test's bucket:", err)
+	}
 }
 
 // settled waits until the running nodes have shared out the chunks exactly as the
@@ -116,7 +147,7 @@ func (g *game) settled() {
 	defer notes.Close()
 	var running []string
 	for name := range g.procs {
-		if name != "gateway" {
+		if slices.Contains(names, name) {
 			running = append(running, name)
 		}
 	}
@@ -142,10 +173,14 @@ func (g *game) start(name string) {
 	cmd := exec.Command(filepath.Join(g.bin, "canvas"), "-name", name, "-addr", g.addrs[name], "-advertise", g.addrs[name],
 		"-brokers", broker, "-topic", g.topic, "-s3", storage, "-bucket", g.topic, "-redis", redis,
 		"-etcd", etcd, "-prefix", "/"+g.topic, "-snapshot-every", "1s")
-	if name == "gateway" {
+	switch name {
+	case "gateway", "gateway-2":
 		// All games share one Redis, but they never run at the same time.
 		cmd = exec.Command(filepath.Join(g.bin, "gateway"), "-addr", g.addrs[name], "-etcd", etcd,
-			"-prefix", "/"+g.topic, "-redis", redis, "-web", "")
+			"-prefix", "/"+g.topic, "-redis", redis, "-web", "", "-scores", g.topic+":", "-ink", g.ink, "-ink-rate", g.ink)
+		cmd.Env = append(os.Environ(), "TOKEN_KEY="+g.key)
+	case "scores", "scores-2":
+		cmd = exec.Command(filepath.Join(g.bin, "scores"), "-brokers", broker, "-topic", g.topic, "-redis", redis, "-scores", g.topic+":")
 	}
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
@@ -202,7 +237,12 @@ func (g *game) paint() (stop func()) {
 
 // paintOnce writes to never-used pixels until ctx ends or the connection drops.
 func (g *game) paintOnce(ctx context.Context) {
-	conn, _, err := websocket.Dial(ctx, g.url("/ws"), nil)
+	if g.tag == nil {
+		if g.tag = g.join("Painter"); g.tag == nil {
+			return
+		}
+	}
+	conn, _, err := websocket.Dial(ctx, g.url("/ws"), &websocket.DialOptions{HTTPHeader: g.tag})
 	if err != nil {
 		return
 	}
@@ -263,6 +303,19 @@ func (g *game) paintOnce(ctx context.Context) {
 	g.mu.Lock()
 	g.unanswered += len(pending)
 	g.mu.Unlock()
+}
+
+// join returns the header of a new player, or nil if the game is not up.
+func (g *game) join(name string) http.Header {
+	resp, err := http.Post(g.url("/api/join"), "application/json", strings.NewReader(`{"name":"`+name+`"}`))
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if len(resp.Cookies()) == 0 {
+		return nil
+	}
+	return http.Header{"Cookie": {resp.Cookies()[0].Name + "=" + resp.Cookies()[0].Value}}
 }
 
 func (g *game) canvas() ([]byte, error) {

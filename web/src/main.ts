@@ -71,9 +71,10 @@ const rows = TEAMS.map((t) => {
   return { value, bar };
 });
 
-// --- Ink: a token bucket. The server starts enforcing it in milestone 5. ---
+// --- Ink: a token bucket. The server's count is the one that matters. We keep
+// our own so that the bar moves smoothly, and correct it with every reply. ---
 const INK_MAX = 60, INK_PER_SEC = 12;
-let ink = INK_MAX;
+let ink = INK_MAX, inkFrom = -1;
 
 // --- Network ---
 let up = false, online = 0;
@@ -105,13 +106,82 @@ const net = new Net({
     inflight.delete(id);
     if (p && px[p.y * SIZE + p.x] === p.now) setPixel(p.x, p.y, p.was);
   },
+  ink(left, id) {
+    // Replies can overtake each other, so only the newest pixel's counts. Pixels
+    // still on their way have not been charged yet.
+    if (id === undefined) inkFrom = -1;
+    else if (Number(id) < inkFrom) return;
+    else inkFrom = Number(id);
+    let unpaid = 0;
+    for (const k of inflight.keys()) if (Number(k) > inkFrom) unpaid++;
+    ink = Math.max(0, left - unpaid);
+  },
   online(n) { online = n; showStatus(); },
   status(ok) { up = ok; showStatus(); },
 });
 
+// --- Who you are ---
+let playing = false;
+function setPlaying(yes: boolean) {
+  playing = yes;
+  $("join").hidden = yes;
+  document.querySelector("footer")!.hidden = !yes;
+}
+async function whoAmI(): Promise<void> {
+  try {
+    const res = await fetch("/api/me");
+    if (res.status === 401) { setPlaying(false); return; }
+    if (!res.ok) throw new Error(`me: HTTP ${res.status}`);
+    const me: { name: string; today: number; rank: number } = await res.json();
+    setPlaying(true);
+    $("mine").textContent = me.rank ? `You're #${me.rank} today with ${me.today.toLocaleString()}` : `Paint something, ${me.name}!`;
+  } catch (e) { console.warn(e); }
+}
+$<HTMLFormElement>("join").onsubmit = async (e) => {
+  e.preventDefault();
+  const msg = $("joinmsg");
+  msg.textContent = "";
+  try {
+    const res = await fetch("/api/join", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: $<HTMLInputElement>("name").value }),
+    });
+    if (!res.ok) { msg.textContent = (await res.text()).trim(); return; }
+    await whoAmI();
+    net.rejoin();
+    board.focus();
+  } catch { msg.textContent = "Can't reach the game. Try again in a moment."; }
+};
+
+// --- Leaderboard ---
+type Row = { name: string; team: number; pixels: number };
+let ever = false;
+async function showTop() {
+  try {
+    const res = await fetch("/api/scores");
+    if (!res.ok) return; // keep showing the last one
+    const table: { today: Row[]; ever: Row[]; players: number } = await res.json();
+    $("top").hidden = !table.ever.length;
+    $("toplist").replaceChildren(...(ever ? table.ever : table.today).slice(0, 5).map((r) => {
+      const li = document.createElement("li"), name = document.createElement("span"), n = document.createElement("b");
+      li.style.setProperty("--c", COLORS[r.team] ?? EMPTY);
+      name.textContent = r.name; // never as HTML: other players choose these
+      n.textContent = r.pixels.toLocaleString();
+      li.append(name, n);
+      return li;
+    }));
+    $("toptitle").title = `${table.players.toLocaleString()} painters today`;
+  } catch (e) { console.warn(e); }
+}
+$("when").onclick = () => { ever = !ever; $("when").textContent = ever ? "All time" : "Today"; showTop(); };
+function refresh() { if (!document.hidden) { showTop(); whoAmI(); } }
+refresh();
+document.addEventListener("visibilitychange", refresh); // you may have joined in another tab
+setInterval(() => { if (!document.hidden) { showTop(); if (playing) whoAmI(); } }, 3000);
+
 let nextId = 0;
 function paint(x: number, y: number) {
-  if (x < 0 || y < 0 || x >= SIZE || y >= SIZE || ink < 1) return;
+  if (x < 0 || y < 0 || x >= SIZE || y >= SIZE || !playing || ink < 1) return;
   const was = px[y * SIZE + x];
   if (was === team) return;
   const id = String(nextId++);
@@ -256,6 +326,7 @@ function frame(now: number) {
   last = now;
   $("inkbar").style.width = `${(ink / INK_MAX) * 100}%`;
   $("inktext").textContent = `Ink ${Math.floor(ink)}`;
+  $("ink").classList.toggle("dry", ink < 1);
   if (dirty) { dirty = false; draw(); }
   requestAnimationFrame(frame);
 }

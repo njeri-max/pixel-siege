@@ -49,7 +49,7 @@ func (s *Server) Play(stream grpc.BidiStreamingServer[pb.PlaceRequest, pb.PlaceR
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-		s.World.Place(int(req.X), int(req.Y), uint8(min(req.Team, 255)), func(seq uint64, err error) {
+		s.World.Place(req.Player, int(req.X), int(req.Y), uint8(min(req.Team, 255)), func(seq uint64, err error) {
 			r := &pb.PlaceReply{Id: req.Id, Seq: seq}
 			if err != nil {
 				r.Error = err.Error()

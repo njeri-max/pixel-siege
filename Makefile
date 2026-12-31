@@ -1,7 +1,12 @@
 COMPOSE = docker-compose -f deploy/compose.yml
-export CANVAS GATEWAY
+-include .env
+export CANVAS GATEWAY TOKEN_KEY
 export S3_ACCESS_KEY ?= siege
 export S3_SECRET_KEY ?= siege-local-only
+
+# Make runs this by itself when there is no .env yet.
+.env:
+	@umask 077 && echo "TOKEN_KEY=$$(openssl rand -hex 32)" > .env && echo "made .env with a fresh TOKEN_KEY"
 
 .PHONY: proto run up down infra bots test crash web
 run: web            ## play without Docker; the canvas is lost on exit

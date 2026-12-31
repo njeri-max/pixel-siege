@@ -90,12 +90,12 @@ func (c *Cluster) connect(name, addr string) *node {
 	return n
 }
 
-func (c *Cluster) Place(x, y int, team uint8, done func(uint64, error)) {
+func (c *Cluster) Place(player string, x, y int, team uint8, done func(uint64, error)) {
 	if err := canvas.Validate(x, y, team); err != nil {
 		done(0, err)
 		return
 	}
-	req := &pb.PlaceRequest{X: uint32(x), Y: uint32(y), Team: uint32(team)}
+	req := &pb.PlaceRequest{X: uint32(x), Y: uint32(y), Team: uint32(team), Player: player}
 	c.mu.RLock()
 	n := c.routes[canvas.ChunkOf(x, y)]
 	c.mu.RUnlock()

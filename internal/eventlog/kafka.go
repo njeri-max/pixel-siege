@@ -145,6 +145,10 @@ func (f *kafkaFollower) Add(from map[int]int64) {
 		kgo.SeedBrokers(f.k.brokers...),
 		kgo.ConsumePartitions(add),
 		kgo.FetchMaxWait(500*time.Millisecond),
+		// The default is to read 50 MB ahead. Catching up on a long history that
+		// way takes more memory than our containers have.
+		kgo.FetchMaxBytes(4<<20),
+		kgo.FetchMaxPartitionBytes(256<<10),
 		// If our position no longer exists, stop. Silently jumping elsewhere
 		// would leave this server with a different world from everyone else.
 		kgo.ConsumeResetOffset(kgo.NoResetOffset()),

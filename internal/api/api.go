@@ -2,18 +2,27 @@
 package api
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/coder/websocket"
 
+	"github.com/njeri-max/pixel-siege/internal/auth"
+	"github.com/njeri-max/pixel-siege/internal/cache"
+	"github.com/njeri-max/pixel-siege/internal/canvas"
 	"github.com/njeri-max/pixel-siege/internal/hub"
+	"github.com/njeri-max/pixel-siege/internal/limit"
+	"github.com/njeri-max/pixel-siege/internal/scores"
 )
 
 const (
@@ -21,23 +30,51 @@ const (
 	maxInFlight  = 64 // pixels one player may have waiting on the log
 	writeTimeout = 5 * time.Second
 	pingEvery    = 20 * time.Second
+	boardRows    = 10
 )
+
+// Ink is how much a player may paint.
+var Ink = limit.Bucket{Max: 60, Rate: 12}
+
+// joins limits new players per network address. It is generous, because a whole
+// school or office can share one address.
+var joins = limit.Bucket{Max: 500, Rate: 20}
 
 // Backend is whatever holds the canvas: one local world, or a cluster of nodes.
 type Backend interface {
 	// Ready reports whether players can be let in.
 	Ready() bool
 	// Place saves a pixel. done is called once, possibly later, and must not block.
-	Place(x, y int, team uint8, done func(seq uint64, err error))
+	Place(player string, x, y int, team uint8, done func(seq uint64, err error))
 	// Snapshot returns the whole canvas in row-major order, one byte per pixel.
 	Snapshot(ctx context.Context) ([]byte, error)
+}
+
+// Scores answers questions about the leaderboards.
+type Scores interface {
+	Named(ctx context.Context, id, name string) error
+	Top(ctx context.Context, n int) (scores.Table, error)
+	Mine(ctx context.Context, id string) (scores.Mine, error)
 }
 
 type Server struct {
 	World  Backend
 	Hub    *hub.Hub
+	Auth   *auth.Signer
+	Limits limit.Limiter
+	Ink    limit.Bucket
+	Scores Scores // nil when nobody is counting
 	WebDir string // built frontend; empty disables static files
+	// BehindProxy means only our own balancer can reach us, so the address it
+	// reports can be believed. Otherwise anyone could make one up.
+	BehindProxy bool
+
+	canvases cache.Latest[picture]
+	tables   cache.Stale[scores.Table]
 }
+
+// picture is the whole canvas, compressed once for everyone who gets it.
+type picture struct{ raw, gz []byte }
 
 // Request is what a player sends. ID is echoed so replies can be matched.
 type Request struct {
@@ -50,11 +87,12 @@ type Request struct {
 
 // Reply is a control message to a player. Pixels travel as binary frames.
 type Reply struct {
-	T   string `json:"t"` // ack, err or online
+	T   string `json:"t"` // hello, ack, err or online
 	ID  string `json:"id,omitempty"`
 	Seq uint64 `json:"seq,omitempty"`
 	Msg string `json:"msg,omitempty"`
 	N   int    `json:"n,omitempty"`
+	Ink *int   `json:"ink,omitempty"` // what is left, so browsers show the true number
 }
 
 func (r Reply) message() hub.Message {
@@ -63,13 +101,18 @@ func (r Reply) message() hub.Message {
 }
 
 func (s *Server) Handler() http.Handler {
+	s.canvases.Load, s.canvases.Timeout = s.loadCanvas, 5*time.Second
+	s.tables.Load, s.tables.Timeout, s.tables.Fresh, s.tables.TooOld = s.loadTable, 2*time.Second, time.Second, 5*time.Second
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
 	mux.HandleFunc("GET /readyz", s.whenReady(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ready") }))
 	mux.HandleFunc("GET /api/canvas", s.whenReady(s.getCanvas))
+	mux.HandleFunc("POST /api/join", s.join)
+	mux.HandleFunc("GET /api/me", s.me)
+	mux.HandleFunc("GET /api/scores", s.getScores)
 	mux.HandleFunc("GET /ws", s.whenReady(s.socket))
 	if s.WebDir != "" {
-		mux.Handle("GET /", http.FileServer(http.Dir(s.WebDir)))
+		mux.Handle("GET /", static(s.WebDir))
 	}
 	return mux
 }
@@ -87,8 +130,35 @@ func (s *Server) whenReady(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// static lets browsers keep files for a year if their name contains a hash of
+// their content, since any change gives them a new name. The page that points to
+// them is always checked.
+func static(dir string) http.Handler {
+	files := http.FileServer(http.Dir(dir))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		if strings.HasPrefix(r.URL.Path, "/assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
+		files.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) loadCanvas(ctx context.Context) (picture, error) {
+	raw, err := s.World.Snapshot(ctx)
+	if err != nil {
+		return picture{}, err
+	}
+	var buf bytes.Buffer
+	gz, _ := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+	gz.Write(raw) // writing to memory cannot fail
+	gz.Close()
+	return picture{raw, buf.Bytes()}, nil
+}
+
+// getCanvas may not be cached by anyone. See cache.Latest for what we do instead.
 func (s *Server) getCanvas(w http.ResponseWriter, r *http.Request) {
-	snap, err := s.World.Snapshot(r.Context())
+	pic, err := s.canvases.Get(r.Context())
 	if err != nil {
 		slog.Warn("canvas not available", "err", err)
 		w.Header().Set("Retry-After", "1")
@@ -98,16 +168,118 @@ func (s *Server) getCanvas(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Vary", "Accept-Encoding")
-	if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
-		w.Write(snap)
-		return
+	body := pic.raw
+	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		w.Header().Set("Content-Encoding", "gzip")
+		body = pic.gz
 	}
-	w.Header().Set("Content-Encoding", "gzip")
-	gz, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
-	defer gz.Close()
-	gz.Write(snap)
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.Write(body)
 }
 
+func (s *Server) loadTable(ctx context.Context) (scores.Table, error) {
+	if s.Scores == nil {
+		return scores.Table{Today: []scores.Row{}, Ever: []scores.Row{}}, nil
+	}
+	return s.Scores.Top(ctx, boardRows)
+}
+
+// getScores is the same for everyone and may be a little old, so it can be cached
+// here, in browsers, and in anything in between.
+func (s *Server) getScores(w http.ResponseWriter, r *http.Request) {
+	t, err := s.tables.Get(r.Context())
+	if err != nil {
+		slog.Warn("scores not available", "err", err)
+		http.Error(w, "no scores right now", http.StatusServiceUnavailable)
+		return
+	}
+	writeJSON(w, "public, max-age=1, stale-while-revalidate=4", t)
+}
+
+func writeJSON(w http.ResponseWriter, caching string, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", caching)
+	json.NewEncoder(w).Encode(v)
+}
+
+// join gives a new player a name tag. Someone who already has one keeps their ID,
+// so this is also how you change your name.
+func (s *Server) join(w http.ResponseWriter, r *http.Request) {
+	if res := s.Limits.Take(r.Context(), "join:"+s.address(r), joins, 1); !res.OK {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(res.Wait.Seconds()))))
+		http.Error(w, "too many new players from your network, try again soon", http.StatusTooManyRequests)
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil {
+		http.Error(w, "malformed request", http.StatusBadRequest)
+		return
+	}
+	name, err := auth.CleanName(req.Name)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	p, ok := s.Auth.From(r)
+	if !ok {
+		p.ID = auth.NewID()
+	}
+	p.Name = name
+	if err := s.Auth.Give(w, r, p); err != nil {
+		slog.Error("could not sign a token", "err", err)
+		http.Error(w, "could not join", http.StatusInternalServerError)
+		return
+	}
+	s.remember(r.Context(), p)
+	writeJSON(w, "no-store", p)
+}
+
+// remember stores the player's name for the leaderboard, which can do without.
+func (s *Server) remember(ctx context.Context, p auth.Player) {
+	if s.Scores == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if err := s.Scores.Named(ctx, p.ID, p.Name); err != nil {
+		slog.Warn("name not stored", "err", err)
+	}
+}
+
+func (s *Server) address(r *http.Request) string {
+	if s.BehindProxy {
+		// Our balancer replaces whatever the visitor put here.
+		if a := r.Header.Get("X-Forwarded-For"); a != "" {
+			return a
+		}
+	}
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	return host
+}
+
+func (s *Server) me(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.Auth.From(r)
+	if !ok {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "join first", http.StatusUnauthorized)
+		return
+	}
+	reply := struct {
+		auth.Player
+		scores.Mine
+	}{Player: p}
+	if s.Scores != nil {
+		var err error
+		if reply.Mine, err = s.Scores.Mine(r.Context(), p.ID); err != nil {
+			slog.Warn("score not available", "err", err) // who you are matters more
+		}
+	}
+	writeJSON(w, "private, no-store", reply)
+}
+
+// socket lets anyone watch. Only players with a valid name tag may paint.
 func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 	conn, err := websocket.Accept(w, r, nil) // rejects cross-origin browsers
 	if err != nil {
@@ -126,6 +298,13 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		writeLoop(ctx, conn, client)
 	}()
 
+	p := &painter{s: s}
+	if p.Player, p.ok = s.Auth.From(r); p.ok {
+		s.remember(ctx, p.Player) // again, in case Redis has been wiped since they joined
+		left := s.Limits.Take(ctx, "ink:"+p.ID, s.Ink, 0)
+		client.Send(Reply{T: "hello", Ink: whole(left)}.message())
+	}
+
 	// Placing waits for the disk, so pixels are pipelined: many can be in flight
 	// at once. At the limit we stop reading, which slows the sender down.
 	slots := make(chan struct{}, maxInFlight)
@@ -139,32 +318,68 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		}
-		s.handle(data, func(r Reply) {
+		p.handle(ctx, data, func(r Reply) {
 			client.Send(r.message())
 			<-slots
 		})
 	}
 }
 
+// painter is one connection. A player with several of them has one supply of ink.
+type painter struct {
+	auth.Player
+	ok  bool
+	s   *Server
+	dry time.Time // no use asking for ink before this moment
+}
+
+func whole(r limit.Result) *int { n := int(r.Left); return &n }
+
 // handle calls reply exactly once, possibly later and from another goroutine.
-func (s *Server) handle(data []byte, reply func(Reply)) {
+func (p *painter) handle(ctx context.Context, data []byte, reply func(Reply)) {
 	var req Request
+	refuse := func(msg string, ink *int) { reply(Reply{T: "err", ID: req.ID, Msg: msg, Ink: ink}) }
 	if err := json.Unmarshal(data, &req); err != nil {
-		reply(Reply{T: "err", Msg: "malformed message"})
+		refuse("malformed message", nil)
 		return
 	}
 	if req.T != "place" {
-		reply(Reply{T: "err", ID: req.ID, Msg: "unknown message type"})
+		refuse("unknown message type", nil)
 		return
 	}
-	s.World.Place(req.X, req.Y, req.Team, func(seq uint64, err error) {
+	if !p.ok {
+		refuse("join first", nil)
+		return
+	}
+	if err := canvas.Validate(req.X, req.Y, req.Team); err != nil { // mistakes cost nothing
+		refuse(err.Error(), nil)
+		return
+	}
+	// Remembering that the bucket is empty lets us turn a flood away without
+	// asking Redis about every message in it.
+	none := 0
+	if time.Now().Before(p.dry) {
+		refuse(OutOfInk, &none)
+		return
+	}
+	got := p.s.Limits.Take(ctx, "ink:"+p.ID, p.s.Ink, 1)
+	if !got.OK {
+		p.dry = time.Now().Add(got.Wait)
+		refuse(OutOfInk, whole(got))
+		return
+	}
+	ink := whole(got)
+	p.s.World.Place(p.ID, req.X, req.Y, req.Team, func(seq uint64, err error) {
 		if err != nil {
-			reply(Reply{T: "err", ID: req.ID, Msg: err.Error()})
+			refuse(err.Error(), ink)
 			return
 		}
-		reply(Reply{T: "ack", ID: req.ID, Seq: seq})
+		reply(Reply{T: "ack", ID: req.ID, Seq: seq, Ink: ink})
 	})
 }
+
+// OutOfInk is what a player hears when they paint faster than their ink refills.
+const OutOfInk = "out of ink"
 
 // writeLoop is the only goroutine that writes to the connection.
 func writeLoop(ctx context.Context, conn *websocket.Conn, c *hub.Client) {

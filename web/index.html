@@ -13,9 +13,21 @@
   <h1>Pixel Siege</h1>
   <p id="status" role="status">Connecting…</p>
 </header>
-<section id="scores" aria-label="Territory"></section>
+<aside>
+  <section id="scores" aria-label="Territory"></section>
+  <section id="top" aria-labelledby="toptitle" hidden>
+    <div class="bar"><h2 id="toptitle">Top painters</h2><button id="when" type="button">Today</button></div>
+    <ol id="toplist"></ol>
+    <p id="mine"></p>
+  </section>
+</aside>
 <canvas id="map" width="160" height="160" aria-label="Minimap. Click to jump."></canvas>
-<footer>
+<form id="join" hidden>
+  <label for="name">What should we call you?</label>
+  <div class="bar"><input id="name" name="name" minlength="2" maxlength="16" autocomplete="nickname" required><button>Play</button></div>
+  <p id="joinmsg" role="alert"></p>
+</form>
+<footer hidden>
   <div id="teams" role="radiogroup" aria-label="Your team"></div>
   <div id="ink"><span id="inktext">Ink</span><div class="track"><i id="inkbar"></i></div></div>
   <p id="hint">Drag to paint. Scroll to zoom. Space + drag to move.</p>

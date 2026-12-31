@@ -16,7 +16,6 @@ package world
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -25,6 +24,7 @@ import (
 
 	"github.com/njeri-max/pixel-siege/internal/canvas"
 	"github.com/njeri-max/pixel-siege/internal/eventlog"
+	"github.com/njeri-max/pixel-siege/internal/record"
 	"github.com/njeri-max/pixel-siege/internal/snapshot"
 )
 
@@ -35,17 +35,6 @@ var (
 	// ErrNotOwner means another node looks after this chunk, or soon will.
 	ErrNotOwner = errors.New("this part of the canvas is moving, try again")
 )
-
-// record is the stored form of an event. The log is kept forever, so old records
-// must stay readable: add fields freely, but never rename or reuse one.
-type record struct {
-	X     int    `json:"x"`
-	Y     int    `json:"y"`
-	Team  uint8  `json:"team"`
-	Epoch uint64 `json:"epoch,omitempty"`
-	N     uint64 `json:"n,omitempty"`     // lets the owner recognise its own pixels
-	Claim bool   `json:"claim,omitempty"` // a new owner taking over, not a pixel
-}
 
 type state int
 
@@ -206,8 +195,7 @@ func (w *World) report(ctx context.Context, claims []Claim, began time.Time) {
 // announce writes our claim to the log. Reading it back is what makes the chunk
 // ready: by then we have seen everything the previous owner managed to write.
 func (w *World) announce(ctx context.Context, cl Claim) {
-	data, _ := json.Marshal(record{Claim: true, Epoch: cl.Epoch})
-	w.log.Append(cl.ID, data, func(_ int64, err error) {
+	w.log.Append(cl.ID, record.Record{Claim: true, Epoch: cl.Epoch}.Encode(), func(_ int64, err error) {
 		if err == nil {
 			return
 		}
@@ -226,7 +214,7 @@ func (w *World) announce(ctx context.Context, cl Claim) {
 
 // Place appends a pixel to the log. done receives the pixel's sequence number once
 // it is stored and is known to count. done must not block.
-func (w *World) Place(x, y int, team uint8, done func(seq uint64, err error)) {
+func (w *World) Place(player string, x, y int, team uint8, done func(seq uint64, err error)) {
 	if err := canvas.Validate(x, y, team); err != nil {
 		done(0, err)
 		return
@@ -244,7 +232,7 @@ func (w *World) Place(x, y int, team uint8, done func(seq uint64, err error)) {
 	c.pending[n] = done
 	c.mu.Unlock()
 
-	data, _ := json.Marshal(record{X: x, Y: y, Team: team, Epoch: epoch, N: n}) // cannot fail
+	data := record.Record{X: x, Y: y, Team: team, Epoch: epoch, N: n, Player: player, At: time.Now().UnixMilli()}.Encode()
 	w.log.Append(id, data, func(_ int64, err error) {
 		if err == nil {
 			return // answered when we read it back
@@ -273,14 +261,14 @@ func (w *World) read(id int, off int64, data []byte) {
 	}
 	c.next++
 	seq := uint64(off) + 1
-	var r record
-	if err := json.Unmarshal(data, &r); err != nil {
+	r, err := record.Decode(data)
+	if err != nil {
 		slog.Error("skipping unreadable event", "chunk", id, "offset", off, "err", err)
-		r = record{Epoch: c.latest}
+		r = record.Record{Epoch: c.latest}
 	}
 
 	ev := canvas.Event{Chunk: id, Seq: seq, Epoch: r.Epoch}
-	counts := r.Epoch >= c.latest // the fence: a deposed owner's writes are skipped
+	counts := r.Counts(c.latest) // the fence: a deposed owner's writes are skipped
 	previous := c.latest
 	c.latest = max(c.latest, r.Epoch)
 	if counts && !r.Claim {
@@ -298,7 +286,7 @@ func (w *World) read(id int, off int64, data []byte) {
 	}
 
 	answers := map[uint64]func(uint64, error){}
-	var err error
+	err = nil
 	if c.latest > c.epoch {
 		// Someone has taken over. Whatever we still had in flight comes after
 		// their claim in the log, so it will not count.

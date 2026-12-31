@@ -2,7 +2,7 @@
 
 A multiplayer pixel war that I'm building so I can break it.
 
-![Four teams fighting for the canvas, with 122 players online](docs/img/battle.png)
+![Four teams fighting for the canvas, with 62 players online and a leaderboard](docs/img/battle.png)
 
 # 💡 The idea?
 
@@ -23,7 +23,7 @@ make down    # stops everything, your canvas is kept
 make up CANVAS=5   # more servers, even while people are playing
 ```
 
-Drag to paint, scroll to zoom, hold Space to move around. Open two windows on different teams and fight yourself.
+Pick a name, then drag to paint, scroll to zoom, hold Space to move around. Open a second window (a private one, so you're someone else) and fight yourself.
 
 No Docker? With Go and Node installed, `make run` gives you a small version that forgets everything when you close it.
 
@@ -35,8 +35,8 @@ No Docker? With Go and Node installed, `make run` gives you a small version that
 | ✅ | [It remembers](docs/02-durable.md) | event log, snapshots, crash recovery |
 | ✅ | [More than one server](docs/03-scaled-out.md) | sharding, consistent hashing, gRPC, load balancing |
 | ✅ | [It heals itself](docs/04-self-healing.md) | leases, failover, fencing |
-| ⏳ | Fast and fair | caching, rate limiting, logins, leaderboards |
-| | A shop with bombs and shields | transactions, sagas, idempotency |
+| ✅ | [Fast and fair](docs/05-fast-and-fair.md) | caching, rate limiting, logins, leaderboards |
+| ⏳ | A shop with bombs and shields | transactions, sagas, idempotency |
 | | Seeing inside it | metrics, tracing, dashboards |
 | | A control room for breaking things | fault injection, circuit breakers, load shedding |
 | | The finale | timelapse, an AI commentator, Kubernetes |
@@ -50,11 +50,13 @@ your browser
      |
   balancer          shares players between the gateways
      |
- gateways (2)       hold your connection, remember nothing
+ gateways (2)       check who you are and how much ink you have
      |
 canvas nodes (3+)   each looks after its own part of the canvas
      |
  event log          every pixel ever painted, in order
+     |
+  scores            reads the log and keeps the leaderboard
 ```
 
 Your pixel only counts once the event log has it on disk. Then the canvas node tells every gateway, and the gateways tell everyone playing.
@@ -67,17 +69,19 @@ The canvas nodes also keep an eye on each other. If one goes quiet for 3 seconds
 
 | What I did | Saved pixels lost |
 |---|---|
-| Killed two of the three canvas nodes and left them dead | 0 of 6,830 |
-| Froze a node, let the others replace it, then woke it up | 0 of 2,681 |
-| Asked a node to stop politely | 0 of 3,420 |
-| Killed the gateway | 0 of 1,993 |
-| Killed the event log | 0 of 2,202 |
-| Killed Redis | 0 of 4,253 |
-| Killed etcd, which keeps track of who owns what | 0 of 4,198 |
+| Killed two of the three canvas nodes and left them dead | 0 of 3,571 |
+| Froze a node, let the others replace it, then woke it up | 0 of 2,899 |
+| Asked a node to stop politely | 0 of 854 |
+| Killed the gateway | 0 of 1,995 |
+| Killed the event log | 0 of 2,192 |
+| Killed Redis | 0 of 4,118 |
+| Killed etcd, which keeps track of who owns what | 0 of 4,044 |
 
-It also has a pretend player watching the whole time, to check that what people see on screen is the real canvas and not a stale one.
+It also kills the leaderboard over and over, wipes it, and checks that it still matches the event log to the pixel.
+
+And it has a pretend player watching the whole time, to check that what people see on screen is the real canvas and not a stale one.
 
 # 🔭 Not there yet
 
-- The ink limit is only in the browser, so the bots happily ignore it.
+- There are no passwords, so someone determined can keep joining under new names.
 - It runs on one laptop. There's no public link to play on yet.

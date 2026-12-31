@@ -2,14 +2,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"math/rand/v2"
+	"net/http"
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,7 +24,7 @@ import (
 )
 
 type stats struct {
-	sent, acked, failed, disconnects atomic.Int64
+	sent, acked, dry, failed, disconnects atomic.Int64
 
 	mu  sync.Mutex
 	lat []time.Duration
@@ -51,8 +54,9 @@ func main() {
 	begin := time.Now()
 	for i := range *bots {
 		wg.Go(func() {
+			tag := join(ctx, *url, fmt.Sprintf("Bot %d", i+1))
 			for ctx.Err() == nil {
-				err := play(ctx, *url, uint8(i%canvas.Teams+1), *rate, &st)
+				err := play(ctx, *url, tag, uint8(i%canvas.Teams+1), *rate, &st)
 				if err != nil && ctx.Err() == nil {
 					st.disconnects.Add(1)
 					sleep(ctx, time.Second+rand.N(time.Second))
@@ -70,14 +74,36 @@ func main() {
 		}
 		return st.lat[int(p*float64(len(st.lat)-1))].Round(10 * time.Microsecond)
 	}
-	fmt.Printf("bots=%d sent=%d acked=%d rejected=%d disconnects=%d throughput=%.0f/s p50=%v p99=%v\n",
-		*bots, st.sent.Load(), st.acked.Load(), st.failed.Load(), st.disconnects.Load(),
+	fmt.Printf("bots=%d sent=%d acked=%d out-of-ink=%d rejected=%d disconnects=%d throughput=%.0f/s p50=%v p99=%v\n",
+		*bots, st.sent.Load(), st.acked.Load(), st.dry.Load(), st.failed.Load(), st.disconnects.Load(),
 		float64(st.acked.Load())/secs, pct(.5), pct(.99))
 }
 
+// join gets a bot its name tag, waiting politely if the server is busy.
+func join(ctx context.Context, url, name string) http.Header {
+	url = "http" + strings.TrimSuffix(strings.TrimPrefix(url, "ws"), "/ws") + "/api/join"
+	body, _ := json.Marshal(map[string]string{"name": name})
+	for ; ctx.Err() == nil; sleep(ctx, time.Second+rand.N(time.Second)) {
+		req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
+		if err != nil {
+			continue
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			continue
+		}
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusOK && len(resp.Cookies()) > 0 {
+			c := resp.Cookies()[0]
+			return http.Header{"Cookie": {c.Name + "=" + c.Value}}
+		}
+	}
+	return nil
+}
+
 // play runs one bot, which wanders out from its team's corner painting blobs.
-func play(ctx context.Context, url string, team uint8, rate float64, st *stats) error {
-	conn, _, err := websocket.Dial(ctx, url, nil)
+func play(ctx context.Context, url string, tag http.Header, team uint8, rate float64, st *stats) error {
+	conn, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: tag})
 	if err != nil {
 		return err
 	}
@@ -105,7 +131,9 @@ func play(ctx context.Context, url string, team uint8, rate float64, st *stats) 
 			at, ok := inflight[r.ID]
 			delete(inflight, r.ID)
 			mu.Unlock()
-			if r.T == "err" {
+			if r.Msg == api.OutOfInk {
+				st.dry.Add(1)
+			} else if r.T == "err" {
 				st.failed.Add(1)
 			} else if ok {
 				st.acked.Add(1)

@@ -15,6 +15,7 @@ message PlaceRequest {
   uint32 x = 2;
   uint32 y = 3;
   uint32 team = 4;
+  string player = 5; // an ID the gateway has already checked
 }
 
 message PlaceReply {

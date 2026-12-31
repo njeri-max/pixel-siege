@@ -12,10 +12,13 @@ import (
 	"syscall"
 
 	"github.com/njeri-max/pixel-siege/internal/api"
+	"github.com/njeri-max/pixel-siege/internal/auth"
 	"github.com/njeri-max/pixel-siege/internal/bus"
 	"github.com/njeri-max/pixel-siege/internal/cluster"
 	"github.com/njeri-max/pixel-siege/internal/coord"
 	"github.com/njeri-max/pixel-siege/internal/hub"
+	"github.com/njeri-max/pixel-siege/internal/limit"
+	"github.com/njeri-max/pixel-siege/internal/scores"
 )
 
 func main() {
@@ -25,6 +28,11 @@ func main() {
 	etcd := flag.String("etcd", "127.0.0.1:2379", "comma-separated etcd endpoints")
 	prefix := flag.String("prefix", "/siege", "etcd key prefix")
 	redis := flag.String("redis", "127.0.0.1:6379", "Redis address")
+	board := flag.String("scores", "scores:", "Redis key prefix of the leaderboards")
+	proxy := flag.Bool("behind-proxy", false, "believe X-Forwarded-For; only safe if nothing else can reach this server")
+	ink := api.Ink
+	flag.Float64Var(&ink.Max, "ink", ink.Max, "most ink a player can have")
+	flag.Float64Var(&ink.Rate, "ink-rate", ink.Rate, "ink a player gets back every second")
 	flag.Parse()
 	if *name == "" {
 		*name, _ = os.Hostname()
@@ -32,6 +40,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	signer, err := auth.NewSigner(os.Getenv("TOKEN_KEY"))
+	if err != nil {
+		slog.Error("TOKEN_KEY is missing or too short; `make up` creates one", "err", err)
+		os.Exit(1)
+	}
 	notes, err := coord.Connect(strings.Split(*etcd, ","), *prefix)
 	if err != nil {
 		slog.Error("cannot start", "err", err)
@@ -49,8 +62,12 @@ func main() {
 	rdb := bus.Connect(*redis)
 	defer rdb.Close()
 
+	limits := limit.NewRedis(*redis)
+	defer limits.Close()
+
 	h := hub.New()
-	s := &api.Server{World: c, Hub: h, WebDir: *web}
+	s := &api.Server{World: c, Hub: h, WebDir: *web, Auth: signer, Limits: limits, Ink: ink, BehindProxy: *proxy,
+		Scores: scores.Board{Redis: rdb, Prefix: *board}}
 	started := make(chan struct{})
 	go bus.Listen(ctx, rdb, bus.Listener{
 		Inbox:   inbox,

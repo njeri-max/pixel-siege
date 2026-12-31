@@ -6,12 +6,29 @@ body {
 }
 #board { position: fixed; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; outline: none; }
 #board.pan { cursor: grab; }
-header, #scores, footer, #map { position: fixed; background: #2d1b4ef2; border-radius: 14px; box-shadow: 0 4px 0 #0e0719; }
+[hidden] { display: none !important; }
+header, aside, footer, #map, #join { position: fixed; background: #2d1b4ef2; border-radius: 14px; box-shadow: 0 4px 0 #0e0719; }
 header { top: 16px; left: 16px; padding: 12px 18px; }
 h1 { font-size: 24px; line-height: 1.05; font-weight: 900; }
 #status { font-size: 13px; color: #cdbbe8; }
 #status.bad { color: #ffcb3d; }
-#scores { top: 16px; right: 16px; width: 220px; padding: 12px 16px; display: grid; gap: 8px; }
+aside { top: 16px; right: 16px; width: 220px; padding: 12px 16px; }
+#scores { display: grid; gap: 8px; }
+#top { margin-top: 14px; font-size: 14px; }
+.bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+h2 { font-size: 14px; }
+#when { border: 0; border-radius: 8px; padding: 4px 10px; background: #150b26; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+#toplist { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 3px; }
+#toplist li { display: grid; grid-template-columns: 10px 1fr auto; gap: 8px; align-items: center; }
+#toplist li::before { content: ""; height: 10px; border-radius: 3px; background: var(--c); }
+#toplist span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#mine { font-size: 13px; color: #cdbbe8; }
+#join { left: 50%; bottom: 20px; transform: translateX(-50%); padding: 18px; display: grid; gap: 10px; width: min(380px, calc(100% - 32px)); }
+#join label { font-size: 18px; font-weight: 800; }
+#join input { flex: 1; min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: #150b26; color: inherit; font: inherit; font-size: 16px; }
+#join button { min-height: 44px; padding: 0 20px; border: 0; border-radius: 10px; background: #ffcb3d; color: #1c1030; font: inherit; font-weight: 800; cursor: pointer; }
+#joinmsg { font-size: 13px; color: #ffcb3d; }
+#joinmsg:empty { display: none; }
 .score { display: grid; grid-template-columns: 1fr auto; font-size: 14px; }
 .track { grid-column: 1 / -1; height: 8px; border-radius: 4px; background: #150b26; overflow: hidden; }
 .track i { display: block; height: 100%; width: 0; background: var(--c); }
@@ -23,14 +40,15 @@ footer { left: 50%; bottom: 20px; transform: translateX(-50%); padding: 14px 18p
   font: inherit; font-weight: 800; cursor: pointer; opacity: .45; box-shadow: inset 0 -4px 0 #0003;
 }
 #teams button[aria-checked=true] { opacity: 1; outline: 3px solid #fff4e6; outline-offset: 2px; }
-button:focus-visible, #board:focus-visible { outline: 3px solid #fff4e6; }
+button:focus-visible, input:focus-visible, #board:focus-visible { outline: 3px solid #fff4e6; }
 #ink { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 10px; font-size: 14px; }
 #ink .track { grid-column: auto; height: 14px; border-radius: 7px; }
 #ink i { --c: #fff4e6; }
+#ink.dry { color: #ffcb3d; }
 #hint { font-size: 13px; color: #cdbbe8; text-align: center; }
 @media (max-width: 720px) {
-  #map, #hint { display: none; }
+  #map, #hint, #top { display: none; }
   header { padding: 10px 12px; } h1 { font-size: 18px; }
-  #scores { width: 150px; padding: 10px 12px; gap: 5px; }
+  aside { width: 150px; padding: 10px 12px; } #scores { gap: 5px; }
   .score { font-size: 13px; }
 }
