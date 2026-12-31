@@ -8,11 +8,13 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/njeri-max/pixel-siege/internal/api"
 	"github.com/njeri-max/pixel-siege/internal/bus"
 	"github.com/njeri-max/pixel-siege/internal/cluster"
+	"github.com/njeri-max/pixel-siege/internal/coord"
 	"github.com/njeri-max/pixel-siege/internal/hub"
 )
 
@@ -20,7 +22,8 @@ func main() {
 	name := flag.String("name", "", "unique name (default: hostname)")
 	addr := flag.String("addr", "127.0.0.1:8080", "listen address")
 	web := flag.String("web", "web/dist", "built frontend directory")
-	nodes := flag.String("nodes", "", "every canvas node, as name=host:port,...")
+	etcd := flag.String("etcd", "127.0.0.1:2379", "comma-separated etcd endpoints")
+	prefix := flag.String("prefix", "/siege", "etcd key prefix")
 	redis := flag.String("redis", "127.0.0.1:6379", "Redis address")
 	flag.Parse()
 	if *name == "" {
@@ -29,26 +32,30 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	addrs, err := cluster.ParseNodes(*nodes)
-	if err != nil {
-		slog.Error("cannot start", "err", err)
-		os.Exit(2)
-	}
-	c, err := cluster.New(addrs)
+	notes, err := coord.Connect(strings.Split(*etcd, ","), *prefix)
 	if err != nil {
 		slog.Error("cannot start", "err", err)
 		os.Exit(1)
 	}
+	defer notes.Close()
+	c := cluster.New(ctx)
+	inbox := &bus.Inbox{}
+	go notes.Follow(ctx, func(s coord.State) {
+		c.Update(s)
+		for id, cl := range s.Claims {
+			inbox.Saw(id, cl.Epoch)
+		}
+	})
 	rdb := bus.Connect(*redis)
 	defer rdb.Close()
 
 	h := hub.New()
 	s := &api.Server{World: c, Hub: h, WebDir: *web}
 	started := make(chan struct{})
-	go c.Run(ctx)
 	go bus.Listen(ctx, rdb, bus.Listener{
+		Inbox:   inbox,
 		Updates: func(b []byte) { h.Broadcast(hub.Message{Binary: true, Data: b}) },
-		Missed:  h.DropAll,
+		Reload:  h.Reload,
 		Online:  s.Announce,
 	}, started)
 	select { // letting players in before we can hear updates would leave them stale

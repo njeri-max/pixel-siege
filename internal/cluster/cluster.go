@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
-	"strings"
 	"sync"
 	"time"
 
@@ -16,8 +15,8 @@ import (
 	"google.golang.org/grpc/keepalive"
 
 	"github.com/njeri-max/pixel-siege/internal/canvas"
+	"github.com/njeri-max/pixel-siege/internal/coord"
 	"github.com/njeri-max/pixel-siege/internal/pb"
-	"github.com/njeri-max/pixel-siege/internal/ring"
 )
 
 // ErrOffline means the pixel's part of the canvas has no working server.
@@ -27,51 +26,68 @@ var ErrOffline = errors.New("this part of the canvas is offline, try again")
 // freezes without closing its connection would look alive for many minutes.
 const Keepalive = 5 * time.Second
 
+// Cluster follows who owns what and sends each pixel to the right node.
 type Cluster struct {
-	owners []*node // indexed by chunk
-	nodes  []*node
+	ctx context.Context
+
+	mu     sync.RWMutex
+	routes [canvas.NumChunks]*node // nil while nobody owns the chunk
+	nodes  map[string]*node        // by address
 }
 
-// New prepares to talk to nodes, given as name -> address.
-func New(addrs map[string]string) (*Cluster, error) {
-	var names []string
-	for name := range addrs {
-		names = append(names, name)
-	}
-	byName := map[string]*node{}
-	c := &Cluster{}
-	owners := ring.Assign(names, canvas.NumChunks)
-	for name, addr := range addrs {
-		conn, err := grpc.NewClient(addr,
-			grpc.WithTransportCredentials(insecure.NewCredentials()), // private network only
-			grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: Keepalive, Timeout: 3 * time.Second}),
-			grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoffConfig, MinConnectTimeout: 2 * time.Second}))
-		if err != nil {
-			return nil, err
-		}
-		n := &node{name: name, conn: conn, rpc: pb.NewCanvasClient(conn)}
-		for _, id := range ring.Owned(owners, name) {
-			n.chunks = append(n.chunks, uint32(id))
-		}
-		byName[name] = n
-		c.nodes = append(c.nodes, n)
-	}
-	for _, name := range owners {
-		c.owners = append(c.owners, byName[name])
-	}
-	return c, nil
+// New returns a cluster with no nodes. Connections close when ctx ends.
+func New(ctx context.Context) *Cluster {
+	return &Cluster{ctx: ctx, nodes: map[string]*node{}}
 }
 
-// Run keeps a stream open to every node until ctx ends.
-func (c *Cluster) Run(ctx context.Context) {
-	var wg sync.WaitGroup
-	for _, n := range c.nodes {
-		wg.Go(func() { n.run(ctx) })
+// Update changes the routes to match what is written in etcd.
+func (c *Cluster) Update(s coord.State) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	used := map[string]bool{}
+	for name, addr := range s.Members { // connect early, before they own anything
+		used[addr] = true
+		c.connect(name, addr)
 	}
-	wg.Wait()
-	for _, n := range c.nodes {
-		n.conn.Close()
+	for id, cl := range s.Claims {
+		if c.routes[id] = nil; cl.Addr != "" {
+			used[cl.Addr] = true
+			c.routes[id] = c.connect(cl.Node, cl.Addr)
+		}
 	}
+	for addr, n := range c.nodes {
+		if !used[addr] {
+			slog.Info("node is gone", "node", n.name)
+			n.stop()
+			delete(c.nodes, addr)
+		}
+	}
+}
+
+// connect must be called with mu held. It returns nil if the address is unusable.
+func (c *Cluster) connect(name, addr string) *node {
+	if n := c.nodes[addr]; n != nil {
+		return n
+	}
+	conn, err := grpc.NewClient(addr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()), // private network only
+		// gRPC looks for its settings in DNS as well as the address. We have none
+		// there, and on some networks that lookup hangs for seconds.
+		grpc.WithDisableServiceConfig(),
+		grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: Keepalive, Timeout: 3 * time.Second}),
+		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoffConfig, MinConnectTimeout: 2 * time.Second}))
+	if err != nil {
+		slog.Error("bad node address", "node", name, "addr", addr, "err", err)
+		return nil
+	}
+	ctx, stop := context.WithCancel(c.ctx)
+	n := &node{name: name, conn: conn, rpc: pb.NewCanvasClient(conn), stop: stop}
+	c.nodes[addr] = n
+	go func() {
+		n.run(ctx)
+		conn.Close()
+	}()
+	return n
 }
 
 func (c *Cluster) Place(x, y int, team uint8, done func(uint64, error)) {
@@ -80,33 +96,56 @@ func (c *Cluster) Place(x, y int, team uint8, done func(uint64, error)) {
 		return
 	}
 	req := &pb.PlaceRequest{X: uint32(x), Y: uint32(y), Team: uint32(team)}
-	c.owners[canvas.ChunkOf(x, y)].place(req, done)
+	c.mu.RLock()
+	n := c.routes[canvas.ChunkOf(x, y)]
+	c.mu.RUnlock()
+	if n == nil {
+		done(0, ErrOffline)
+		return
+	}
+	n.place(req, done)
 }
 
-// Snapshot asks every node for its chunks at the same time and joins them up.
+// Snapshot asks every owner for its chunks at the same time and joins them up.
+// Chunks change hands in a fraction of a second, so it retries for a moment.
 func (c *Cluster) Snapshot(ctx context.Context) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
+	for {
+		px, err := c.snapshot(ctx)
+		if err == nil {
+			return px, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+func (c *Cluster) snapshot(ctx context.Context) ([]byte, error) {
+	owned := map[*node][]uint32{}
+	c.mu.RLock()
+	for id, n := range c.routes {
+		if n == nil {
+			c.mu.RUnlock()
+			return nil, fmt.Errorf("chunk %d has no owner", id)
+		}
+		owned[n] = append(owned[n], uint32(id))
+	}
+	c.mu.RUnlock()
+
 	out := make([]byte, canvas.Size*canvas.Size)
-	errs := make([]error, len(c.nodes))
+	var mu sync.Mutex
+	var errs []error
 	var wg sync.WaitGroup
-	for i, n := range c.nodes {
+	for n, chunks := range owned {
 		wg.Go(func() {
-			reply, err := n.rpc.GetChunks(ctx, &pb.GetChunksRequest{Chunks: n.chunks})
-			if err != nil {
-				errs[i] = fmt.Errorf("%s: %w", n.name, err)
-				return
-			}
-			if len(reply.Chunks) != len(n.chunks) {
-				errs[i] = fmt.Errorf("%s: sent %d chunks, want %d", n.name, len(reply.Chunks), len(n.chunks))
-				return
-			}
-			for j, ch := range reply.Chunks {
-				if ch.Id != n.chunks[j] || len(ch.Pixels) != canvas.ChunkSize*canvas.ChunkSize {
-					errs[i] = fmt.Errorf("%s: malformed chunk %d", n.name, ch.Id)
-					return
-				}
-				canvas.Blit(out, int(ch.Id), ch.Pixels) // chunks never overlap
+			if err := n.fetch(ctx, chunks, out); err != nil {
+				mu.Lock()
+				errs = append(errs, fmt.Errorf("%s: %w", n.name, err))
+				mu.Unlock()
 			}
 		})
 	}
@@ -114,48 +153,106 @@ func (c *Cluster) Snapshot(ctx context.Context) ([]byte, error) {
 	return out, errors.Join(errs...)
 }
 
-// node is the gateway's connection to one canvas node.
-type node struct {
-	name   string
-	chunks []uint32
-	conn   *grpc.ClientConn
-	rpc    pb.CanvasClient
-
-	sendMu sync.Mutex // serialises Send, which may block while the node is busy
-
-	mu      sync.Mutex
-	stream  grpc.BidiStreamingClient[pb.PlaceRequest, pb.PlaceReply] // nil while offline
-	pending map[uint64]func(uint64, error)
-	nextID  uint64
+// fetch copies chunks from a node into world. Chunks never overlap, so several
+// nodes can be copied at once.
+func (n *node) fetch(ctx context.Context, chunks []uint32, world []byte) error {
+	reply, err := n.rpc.GetChunks(ctx, &pb.GetChunksRequest{Chunks: chunks})
+	if err != nil {
+		return err
+	}
+	if len(reply.Chunks) != len(chunks) {
+		return fmt.Errorf("sent %d chunks, want %d", len(reply.Chunks), len(chunks))
+	}
+	for i, ch := range reply.Chunks {
+		if ch.Id != chunks[i] || len(ch.Pixels) != canvas.ChunkSize*canvas.ChunkSize {
+			return fmt.Errorf("malformed chunk %d", ch.Id)
+		}
+		canvas.Blit(world, int(ch.Id), ch.Pixels)
+	}
+	return nil
 }
 
+// node is the gateway's connection to one canvas node.
+type node struct {
+	name string
+	conn *grpc.ClientConn
+	rpc  pb.CanvasClient
+	stop func()
+
+	mu      sync.Mutex
+	out     chan *pb.PlaceRequest // nil while offline
+	pending map[uint64]waiting
+	nextID  uint64
+	// silent is set when a node leaves pixels unanswered and says nothing else
+	// either. New pixels are then refused at once, until it speaks again. It will
+	// if it recovers, as it still has the earlier pixels to answer.
+	silent  bool
+	replied time.Time
+}
+
+type waiting struct {
+	done  func(uint64, error)
+	since time.Time
+}
+
+const (
+	// patience is how long a player waits for one pixel. A frozen node never
+	// says no, and without a limit it would tie up everyone who touches its part
+	// of the canvas. The pixel may still have been saved, and then it appears.
+	patience = time.Second
+	// queueSize is how many pixels may wait to be sent to one node. When it is
+	// full, new ones are refused at once: a quick no beats a long wait.
+	queueSize = 4096
+)
+
+// place never blocks, whatever state the node is in.
 func (n *node) place(req *pb.PlaceRequest, done func(uint64, error)) {
-	n.sendMu.Lock()
-	defer n.sendMu.Unlock()
 	n.mu.Lock()
-	stream := n.stream
-	if stream == nil {
+	if n.silent {
 		n.mu.Unlock()
 		done(0, ErrOffline)
 		return
 	}
 	n.nextID++
 	req.Id = n.nextID
-	n.pending[req.Id] = done
-	n.mu.Unlock()
-	if stream.Send(req) != nil {
-		n.finish(req.Id, 0, ErrOffline)
+	select {
+	case n.out <- req: // sending on a nil channel is never ready
+		n.pending[req.Id] = waiting{done, time.Now()}
+		n.mu.Unlock()
+	default:
+		n.mu.Unlock()
+		done(0, ErrOffline)
 	}
 }
 
 // finish answers a pixel once; later calls for the same id do nothing.
 func (n *node) finish(id, seq uint64, err error) {
 	n.mu.Lock()
-	done := n.pending[id]
+	w, ok := n.pending[id]
 	delete(n.pending, id)
 	n.mu.Unlock()
-	if done != nil {
-		done(seq, err)
+	if ok {
+		w.done(seq, err)
+	}
+}
+
+// giveUp answers every pixel that has waited since before a moment.
+func (n *node) giveUp(before time.Time) {
+	n.mu.Lock()
+	var late []waiting
+	for id, w := range n.pending {
+		if w.since.Before(before) {
+			late = append(late, w)
+			delete(n.pending, id)
+		}
+	}
+	if len(late) > 0 && n.replied.Before(before) && !n.silent {
+		n.silent = true
+		slog.Warn("canvas node is not answering", "node", n.name)
+	}
+	n.mu.Unlock()
+	for _, w := range late {
+		w.done(0, ErrOffline)
 	}
 }
 
@@ -186,14 +283,42 @@ func (n *node) play(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	out := make(chan *pb.PlaceRequest, queueSize)
 	n.mu.Lock()
-	n.stream, n.pending = stream, map[uint64]func(uint64, error){}
+	n.out, n.pending, n.silent, n.replied = out, map[uint64]waiting{}, false, time.Now()
 	n.mu.Unlock()
+	go func() { // the only sender on this stream
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case req := <-out:
+				if stream.Send(req) != nil {
+					return // Recv below fails as well
+				}
+			}
+		}
+	}()
+	go func() {
+		t := time.NewTicker(patience / 10)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				n.giveUp(time.Now().Add(-patience))
+			}
+		}
+	}()
 	for {
 		var r *pb.PlaceReply
 		if r, err = stream.Recv(); err != nil {
 			break
 		}
+		n.mu.Lock()
+		n.silent, n.replied = false, time.Now()
+		n.mu.Unlock()
 		var failed error
 		if r.Error != "" {
 			failed = errors.New(r.Error)
@@ -201,40 +326,28 @@ func (n *node) play(ctx context.Context) error {
 		n.finish(r.Id, r.Seq, failed)
 	}
 	// Nobody will answer these now. Some may have been saved, which is fine:
-	// they show up when the node comes back and replays the log.
+	// they show up when the next owner replays the log.
 	n.mu.Lock()
-	n.stream = nil
-	orphans := n.pending
-	n.pending = nil
+	n.out = nil
 	n.mu.Unlock()
-	for _, done := range orphans {
-		done(0, ErrOffline)
-	}
+	n.giveUp(time.Now().Add(time.Hour))
 	return err
 }
 
-// Ready reports whether every part of the canvas is online.
+// Ready reports whether every part of the canvas has an owner we can reach.
 func (c *Cluster) Ready() bool {
-	for _, n := range c.nodes {
-		n.mu.Lock()
-		up := n.stream != nil
-		n.mu.Unlock()
-		if !up {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for _, n := range c.routes {
+		if n == nil || !n.up() {
 			return false
 		}
 	}
 	return true
 }
 
-// ParseNodes reads "name=host:port,name=host:port".
-func ParseNodes(s string) (map[string]string, error) {
-	nodes := map[string]string{}
-	for _, part := range strings.Split(s, ",") {
-		name, addr, ok := strings.Cut(strings.TrimSpace(part), "=")
-		if !ok || name == "" || addr == "" || nodes[name] != "" {
-			return nil, fmt.Errorf("bad node %q: want name=host:port, each name once", part)
-		}
-		nodes[name] = addr
-	}
-	return nodes, nil
+func (n *node) up() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.out != nil
 }

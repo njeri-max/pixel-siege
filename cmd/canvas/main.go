@@ -1,5 +1,6 @@
 // Command canvas is one canvas node. It owns a share of the chunks: it saves
 // their pixels to the event log, keeps them in memory and broadcasts changes.
+// Which chunks it owns changes by itself as other nodes come and go.
 package main
 
 import (
@@ -20,19 +21,21 @@ import (
 	"github.com/njeri-max/pixel-siege/internal/bus"
 	"github.com/njeri-max/pixel-siege/internal/canvas"
 	"github.com/njeri-max/pixel-siege/internal/cluster"
+	"github.com/njeri-max/pixel-siege/internal/coord"
 	"github.com/njeri-max/pixel-siege/internal/eventlog"
-	"github.com/njeri-max/pixel-siege/internal/hub"
+	"github.com/njeri-max/pixel-siege/internal/keeper"
 	"github.com/njeri-max/pixel-siege/internal/node"
 	"github.com/njeri-max/pixel-siege/internal/pb"
-	"github.com/njeri-max/pixel-siege/internal/ring"
 	"github.com/njeri-max/pixel-siege/internal/snapshot"
 	"github.com/njeri-max/pixel-siege/internal/world"
 )
 
 var (
-	name    = flag.String("name", "", "this node's name in -nodes")
-	nodes   = flag.String("nodes", "", "every canvas node, as name=host:port,...")
+	name    = flag.String("name", "", "unique name (default: hostname)")
 	addr    = flag.String("addr", ":9000", "gRPC listen address")
+	reach   = flag.String("advertise", "", "address gateways should use (default: name:9000)")
+	etcd    = flag.String("etcd", "127.0.0.1:2379", "comma-separated etcd endpoints")
+	prefix  = flag.String("prefix", "/siege", "etcd key prefix")
 	brokers = flag.String("brokers", "127.0.0.1:19092", "comma-separated Kafka brokers")
 	topic   = flag.String("topic", "pixels", "event log topic")
 	s3      = flag.String("s3", "127.0.0.1:8333", "S3 endpoint for snapshots")
@@ -52,20 +55,12 @@ func main() {
 }
 
 func run(ctx context.Context) error {
-	ctx, stop := context.WithCancelCause(ctx)
-	defer stop(nil)
-
-	peers, err := cluster.ParseNodes(*nodes)
-	if err != nil {
-		return err
+	if *name == "" {
+		*name, _ = os.Hostname()
 	}
-	var names []string
-	for n := range peers {
-		names = append(names, n)
+	if *reach == "" {
+		*reach = *name + ":9000"
 	}
-	chunks := ring.Owned(ring.Assign(names, canvas.NumChunks), *name)
-	slog.Info("starting", "node", *name, "chunks", len(chunks))
-
 	events, store, err := connect(ctx)
 	if err != nil {
 		return err
@@ -73,9 +68,18 @@ func run(ctx context.Context) error {
 	defer events.Close()
 	rdb := bus.Connect(*redis)
 	defer rdb.Close()
+	notes, err := coord.Connect(strings.Split(*etcd, ","), *prefix)
+	if err != nil {
+		return err
+	}
+	defer notes.Close()
 
-	batch := &hub.Batch{}
-	w := world.New(events, store, chunks, batch.Add)
+	out := bus.NewOutbox(rdb, *name)
+	w := world.New(events, store, world.Hooks{Pixel: out.Add, Ready: func(id int, epoch uint64, tidy bool) {
+		if !tidy {
+			out.Resync(id, epoch)
+		}
+	}})
 	lis, err := net.Listen("tcp", *addr)
 	if err != nil {
 		return err
@@ -84,21 +88,23 @@ func run(ctx context.Context) error {
 		keepalive.EnforcementPolicy{MinTime: cluster.Keepalive / 2, PermitWithoutStream: true}))
 	pb.RegisterCanvasServer(srv, &node.Server{World: w})
 
-	// The first part to fail stops all the others.
+	// When asked to stop, the keeper needs everything else to keep working while it
+	// hands its chunks over. So ctx stops the keeper, and the keeper stops the rest.
+	live, stop := context.WithCancelCause(context.WithoutCancel(ctx))
+	keeping, leave := context.WithCancel(ctx)
+	defer leave()
 	var wg sync.WaitGroup
-	wg.Go(func() { stop(w.Run(ctx)) })
-	wg.Go(func() { stop(srv.Serve(lis)) })
-	wg.Go(func() { w.SaveEvery(ctx, *every) })
-	wg.Go(func() {
-		for !w.Ready() && ctx.Err() == nil {
-			time.Sleep(10 * time.Millisecond)
-		}
-		bus.PublishPixels(ctx, rdb, *name, 50*time.Millisecond, batch.Take)
-	})
-	<-ctx.Done()
+	wg.Go(func() { stop(w.Run(live)); leave() })
+	wg.Go(func() { stop(srv.Serve(lis)); leave() })
+	wg.Go(func() { w.SaveEvery(live, *every) })
+	wg.Go(func() { out.Run(live, 50*time.Millisecond) })
+	slog.Info("canvas node is up", "node", *name, "addr", *reach)
+
+	k := &keeper.Keeper{Coord: notes, Name: *name, Addr: *reach, World: w, Flush: out.Flush}
+	stop(k.Run(keeping)) // keeps the first cause, if something else failed before
 	srv.Stop()
 	wg.Wait()
-	if err := context.Cause(ctx); err != context.Canceled {
+	if err := context.Cause(live); err != context.Canceled {
 		return err
 	}
 	return nil

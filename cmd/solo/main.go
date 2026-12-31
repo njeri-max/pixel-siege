@@ -27,9 +27,10 @@ func main() {
 	defer stop()
 
 	h, batch := hub.New(), &hub.Batch{}
-	w := world.New(eventlog.NewMemory(canvas.NumChunks), &snapshot.Memory{}, canvas.All(), batch.Add)
+	w := world.New(eventlog.NewMemory(canvas.NumChunks), &snapshot.Memory{}, world.Hooks{Pixel: batch.Add})
 	s := &api.Server{World: w, Hub: h, WebDir: *web}
 	go w.Run(ctx)
+	w.OwnAll(ctx, 1) // cannot fail with an empty log in memory
 	go func() {
 		for n := 0; ctx.Err() == nil; n++ {
 			if b := batch.Take(); b != nil {

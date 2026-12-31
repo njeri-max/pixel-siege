@@ -1,24 +1,6 @@
 # Everything binds to 127.0.0.1, so nothing is reachable from other machines.
 name: pixel-siege
 
-x-canvas: &canvas
-  image: pixel-siege:local
-  entrypoint: ["/bin/canvas", "-brokers=redpanda:9092", "-s3=storage:8333", "-redis=redis:6379"]
-  environment:
-    S3_ACCESS_KEY: ${S3_ACCESS_KEY:-siege}
-    S3_SECRET_KEY: ${S3_SECRET_KEY:-siege-local-only}
-  depends_on: [redpanda, storage, redis]
-  restart: unless-stopped
-  mem_limit: 128m
-
-x-gateway: &gateway
-  image: pixel-siege:local
-  entrypoint: ["/bin/gateway", "-addr=:8080", "-web=/web", "-redis=redis:6379"]
-  command: ["-nodes=canvas-1=canvas-1:9000,canvas-2=canvas-2:9000,canvas-3=canvas-3:9000"]
-  depends_on: [redis]
-  restart: unless-stopped
-  mem_limit: 128m
-
 services:
   # Event log. This image is set up for speed: by default it skips fsync and
   # acknowledges writes still in memory, which loses pixels in a crash. The
@@ -67,26 +49,47 @@ services:
     ports: ["127.0.0.1:6379:6379"]
     mem_limit: 128m
 
-  canvas-1:
-    <<: *canvas
-    build: { context: .., dockerfile: deploy/Dockerfile }
-    command: ["-name=canvas-1", "-nodes=canvas-1=canvas-1:9000,canvas-2=canvas-2:9000,canvas-3=canvas-3:9000"]
-  canvas-2:
-    <<: *canvas
-    command: ["-name=canvas-2", "-nodes=canvas-1=canvas-1:9000,canvas-2=canvas-2:9000,canvas-3=canvas-3:9000"]
-  canvas-3:
-    <<: *canvas
-    command: ["-name=canvas-3", "-nodes=canvas-1=canvas-1:9000,canvas-2=canvas-2:9000,canvas-3=canvas-3:9000"]
+  # Where canvas nodes sign in and write down who owns what.
+  etcd:
+    image: gcr.io/etcd-development/etcd@sha256:330f243d2836a7d6af3d0468c64d308b7db17cc932e0836fabb0f2e28518c58b
+    command:
+      - etcd
+      - --data-dir=/data
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://etcd:2379
+      - --auto-compaction-retention=1h
+    ports: ["127.0.0.1:2379:2379"]
+    volumes: ["etcd:/data"]
+    mem_limit: 256m
 
-  gateway-1:
-    <<: *gateway
-  gateway-2:
-    <<: *gateway
+  # Each one signs in under its container's name, so you can run as many as you
+  # like: make up CANVAS=5
+  canvas:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    image: pixel-siege:local
+    entrypoint: ["/bin/canvas", "-brokers=redpanda:9092", "-s3=storage:8333", "-redis=redis:6379", "-etcd=etcd:2379"]
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-siege}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-siege-local-only}
+    depends_on: [redpanda, storage, redis, etcd]
+    scale: ${CANVAS:-3}
+    restart: unless-stopped
+    mem_limit: 128m
+
+  gateway:
+    image: pixel-siege:local
+    entrypoint: ["/bin/gateway", "-addr=:8080", "-web=/web", "-redis=redis:6379", "-etcd=etcd:2379"]
+    depends_on: [redis, etcd, canvas]
+    scale: ${GATEWAY:-2}
+    restart: unless-stopped
+    mem_limit: 128m
 
   # The front door: shares players between the gateways.
   balancer:
     image: caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
-    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro"]
+    # --watch picks up edits. Compose does not restart containers for those.
+    command: caddy run --config /etc/caddy/Caddyfile --adapter caddyfile --watch
+    volumes: ["./caddy:/etc/caddy:ro"]
     ports: ["127.0.0.1:8080:8080"]
     restart: unless-stopped
     mem_limit: 128m
@@ -94,3 +97,4 @@ services:
 volumes:
   redpanda:
   storage:
+  etcd:

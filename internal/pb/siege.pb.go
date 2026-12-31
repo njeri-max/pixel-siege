@@ -301,9 +301,9 @@ func (x *Chunk) GetPixels() []byte {
 type Batch struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Node          string                 `protobuf:"bytes,1,opt,name=node,proto3" json:"node,omitempty"`
-	Boot          string                 `protobuf:"bytes,2,opt,name=boot,proto3" json:"boot,omitempty"`       // changes every time the node starts
-	Number        uint64                 `protobuf:"varint,3,opt,name=number,proto3" json:"number,omitempty"`  // goes up by one per batch, so a gap means one was missed
-	Updates       []byte                 `protobuf:"bytes,4,opt,name=updates,proto3" json:"updates,omitempty"` // 5 bytes per pixel, exactly as browsers receive them
+	Boot          string                 `protobuf:"bytes,2,opt,name=boot,proto3" json:"boot,omitempty"`      // changes every time the node starts
+	Number        uint64                 `protobuf:"varint,3,opt,name=number,proto3" json:"number,omitempty"` // goes up by one per batch, so a gap means one was missed
+	Sections      []*Section             `protobuf:"bytes,5,rep,name=sections,proto3" json:"sections,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -359,11 +359,79 @@ func (x *Batch) GetNumber() uint64 {
 	return 0
 }
 
-func (x *Batch) GetUpdates() []byte {
+func (x *Batch) GetSections() []*Section {
+	if x != nil {
+		return x.Sections
+	}
+	return nil
+}
+
+type Section struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Chunk         uint32                 `protobuf:"varint,1,opt,name=chunk,proto3" json:"chunk,omitempty"`
+	Epoch         uint64                 `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`    // the claim it was sent under; gateways skip outdated ones
+	Updates       []byte                 `protobuf:"bytes,3,opt,name=updates,proto3" json:"updates,omitempty"` // 5 bytes per pixel, exactly as browsers receive them
+	Resync        bool                   `protobuf:"varint,4,opt,name=resync,proto3" json:"resync,omitempty"`  // the last owner crashed, so players may have missed pixels
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Section) Reset() {
+	*x = Section{}
+	mi := &file_siege_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Section) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Section) ProtoMessage() {}
+
+func (x *Section) ProtoReflect() protoreflect.Message {
+	mi := &file_siege_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Section.ProtoReflect.Descriptor instead.
+func (*Section) Descriptor() ([]byte, []int) {
+	return file_siege_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *Section) GetChunk() uint32 {
+	if x != nil {
+		return x.Chunk
+	}
+	return 0
+}
+
+func (x *Section) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
+func (x *Section) GetUpdates() []byte {
 	if x != nil {
 		return x.Updates
 	}
 	return nil
+}
+
+func (x *Section) GetResync() bool {
+	if x != nil {
+		return x.Resync
+	}
+	return false
 }
 
 var File_siege_proto protoreflect.FileDescriptor
@@ -388,12 +456,17 @@ const file_siege_proto_rawDesc = "" +
 	"\x05Chunk\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x10\n" +
 	"\x03seq\x18\x02 \x01(\x04R\x03seq\x12\x16\n" +
-	"\x06pixels\x18\x03 \x01(\fR\x06pixels\"a\n" +
+	"\x06pixels\x18\x03 \x01(\fR\x06pixels\"|\n" +
 	"\x05Batch\x12\x12\n" +
 	"\x04node\x18\x01 \x01(\tR\x04node\x12\x12\n" +
 	"\x04boot\x18\x02 \x01(\tR\x04boot\x12\x16\n" +
-	"\x06number\x18\x03 \x01(\x04R\x06number\x12\x18\n" +
-	"\aupdates\x18\x04 \x01(\fR\aupdates2\x85\x01\n" +
+	"\x06number\x18\x03 \x01(\x04R\x06number\x12-\n" +
+	"\bsections\x18\x05 \x03(\v2\x11.siege.v1.SectionR\bsectionsJ\x04\b\x04\x10\x05\"g\n" +
+	"\aSection\x12\x14\n" +
+	"\x05chunk\x18\x01 \x01(\rR\x05chunk\x12\x14\n" +
+	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12\x18\n" +
+	"\aupdates\x18\x03 \x01(\fR\aupdates\x12\x16\n" +
+	"\x06resync\x18\x04 \x01(\bR\x06resync2\x85\x01\n" +
 	"\x06Canvas\x128\n" +
 	"\x04Play\x12\x16.siege.v1.PlaceRequest\x1a\x14.siege.v1.PlaceReply(\x010\x01\x12A\n" +
 	"\tGetChunks\x12\x1a.siege.v1.GetChunksRequest\x1a\x18.siege.v1.GetChunksReplyB.Z,github.com/njeri-max/pixel-siege/internal/pbb\x06proto3"
@@ -410,7 +483,7 @@ func file_siege_proto_rawDescGZIP() []byte {
 	return file_siege_proto_rawDescData
 }
 
-var file_siege_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_siege_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_siege_proto_goTypes = []any{
 	(*PlaceRequest)(nil),     // 0: siege.v1.PlaceRequest
 	(*PlaceReply)(nil),       // 1: siege.v1.PlaceReply
@@ -418,18 +491,20 @@ var file_siege_proto_goTypes = []any{
 	(*GetChunksReply)(nil),   // 3: siege.v1.GetChunksReply
 	(*Chunk)(nil),            // 4: siege.v1.Chunk
 	(*Batch)(nil),            // 5: siege.v1.Batch
+	(*Section)(nil),          // 6: siege.v1.Section
 }
 var file_siege_proto_depIdxs = []int32{
 	4, // 0: siege.v1.GetChunksReply.chunks:type_name -> siege.v1.Chunk
-	0, // 1: siege.v1.Canvas.Play:input_type -> siege.v1.PlaceRequest
-	2, // 2: siege.v1.Canvas.GetChunks:input_type -> siege.v1.GetChunksRequest
-	1, // 3: siege.v1.Canvas.Play:output_type -> siege.v1.PlaceReply
-	3, // 4: siege.v1.Canvas.GetChunks:output_type -> siege.v1.GetChunksReply
-	3, // [3:5] is the sub-list for method output_type
-	1, // [1:3] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	6, // 1: siege.v1.Batch.sections:type_name -> siege.v1.Section
+	0, // 2: siege.v1.Canvas.Play:input_type -> siege.v1.PlaceRequest
+	2, // 3: siege.v1.Canvas.GetChunks:input_type -> siege.v1.GetChunksRequest
+	1, // 4: siege.v1.Canvas.Play:output_type -> siege.v1.PlaceReply
+	3, // 5: siege.v1.Canvas.GetChunks:output_type -> siege.v1.GetChunksReply
+	4, // [4:6] is the sub-list for method output_type
+	2, // [2:4] is the sub-list for method input_type
+	2, // [2:2] is the sub-list for extension type_name
+	2, // [2:2] is the sub-list for extension extendee
+	0, // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_siege_proto_init() }
@@ -443,7 +518,7 @@ func file_siege_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_siege_proto_rawDesc), len(file_siege_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   6,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

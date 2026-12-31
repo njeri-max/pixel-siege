@@ -1,4 +1,5 @@
 COMPOSE = docker-compose -f deploy/compose.yml
+export CANVAS GATEWAY
 export S3_ACCESS_KEY ?= siege
 export S3_SECRET_KEY ?= siege-local-only
 
@@ -9,8 +10,8 @@ up:                 ## the full system in containers
 	$(COMPOSE) up -d --build --remove-orphans
 down:               ## stop everything, keeping the data
 	$(COMPOSE) down
-infra:              ## only the event log, storage and redis
-	$(COMPOSE) up -d --wait redpanda storage redis
+infra:              ## only the event log, storage, redis and etcd
+	$(COMPOSE) up -d --wait redpanda storage redis etcd
 web:
 	cd web && npm ci && npm run build
 bots:

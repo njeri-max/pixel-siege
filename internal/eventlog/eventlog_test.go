@@ -57,16 +57,22 @@ func contract(t *testing.T, l Log) {
 		t.Fatalf("bounds %v %v %v", start, end, err)
 	}
 
-	next := []int64{0, 10, -1, 0} // partition 1 resumes from offset 10
+	next := map[int]int64{1: 10, 3: 0} // resume one, read one fully, skip partition 2
 	left := 2*n - 10
+	f := l.Follow()
+	f.Add(map[int]int64{1: 10})
 	tctx, stop := context.WithCancel(ctx)
 	defer stop()
-	l.Tail(tctx, append([]int64(nil), next...), func(p int, off int64, data []byte) {
+	f.Run(tctx, func(p int, off int64, data []byte) {
 		if off != next[p] || string(data) != fmt.Sprintf("%d-%d", p, off) {
 			t.Errorf("partition %d: got %d %q, want offset %d", p, off, data, next[p])
 		}
 		next[p]++
-		if left--; left == 0 {
+		switch left--; left {
+		case n: // partition 1 is finished: swap it for partition 3 while running
+			f.Remove([]int{1})
+			go f.Add(map[int]int64{3: 0})
+		case 0:
 			stop()
 		}
 	})

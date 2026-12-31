@@ -37,5 +37,13 @@ message Batch {
   string node = 1;
   string boot = 2;  // changes every time the node starts
   uint64 number = 3; // goes up by one per batch, so a gap means one was missed
-  bytes updates = 4; // 5 bytes per pixel, exactly as browsers receive them
+  reserved 4;
+  repeated Section sections = 5;
+}
+
+message Section {
+  uint32 chunk = 1;
+  uint64 epoch = 2;  // the claim it was sent under; gateways skip outdated ones
+  bytes updates = 3; // 5 bytes per pixel, exactly as browsers receive them
+  bool resync = 4;   // the last owner crashed, so players may have missed pixels
 }

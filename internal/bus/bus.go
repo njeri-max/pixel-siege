@@ -9,13 +9,18 @@ package bus
 import (
 	"context"
 	"log/slog"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/njeri-max/pixel-siege/internal/canvas"
+	"github.com/njeri-max/pixel-siege/internal/hub"
 	"github.com/njeri-max/pixel-siege/internal/pb"
 )
 
@@ -30,10 +35,76 @@ const (
 
 func Connect(addr string) *redis.Client { return redis.NewClient(&redis.Options{Addr: addr}) }
 
-// PublishPixels sends whatever take returns on every tick until ctx ends.
-func PublishPixels(ctx context.Context, rdb *redis.Client, node string, every time.Duration, take func() []byte) {
-	msg := &pb.Batch{Node: node, Boot: strconv.FormatInt(time.Now().UnixNano(), 36)}
-	var last time.Time
+// Outbox collects a node's updates and sends them in numbered batches.
+type Outbox struct {
+	rdb *redis.Client
+
+	mu       sync.Mutex
+	sections map[int]*pb.Section
+
+	sendMu sync.Mutex // one batch at a time, so numbers leave in order
+	batch  pb.Batch
+	last   time.Time
+}
+
+func NewOutbox(rdb *redis.Client, node string) *Outbox {
+	return &Outbox{rdb: rdb, sections: map[int]*pb.Section{},
+		batch: pb.Batch{Node: node, Boot: strconv.FormatInt(time.Now().UnixNano(), 36)}}
+}
+
+// section must be called with mu held.
+func (o *Outbox) section(chunk int, epoch uint64) *pb.Section {
+	s := o.sections[chunk]
+	if s == nil || s.Epoch != epoch {
+		s = &pb.Section{Chunk: uint32(chunk), Epoch: epoch}
+		o.sections[chunk] = s
+	}
+	return s
+}
+
+// Add queues a pixel. It never waits for the network.
+func (o *Outbox) Add(e canvas.Event) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	s := o.section(e.Chunk, e.Epoch)
+	s.Updates = hub.AppendUpdate(s.Updates, e)
+}
+
+// Resync asks gateways to have players reload.
+func (o *Outbox) Resync(chunk int, epoch uint64) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.section(chunk, epoch).Resync = true
+}
+
+// Flush sends whatever is queued, or a heartbeat if it has been quiet.
+func (o *Outbox) Flush(ctx context.Context) error {
+	o.sendMu.Lock()
+	defer o.sendMu.Unlock()
+	o.mu.Lock()
+	sections := o.sections
+	if len(sections) > 0 {
+		o.sections = map[int]*pb.Section{}
+	}
+	o.mu.Unlock()
+	if len(sections) == 0 && time.Since(o.last) < heartbeat {
+		return nil
+	}
+	o.batch.Sections = slices.Collect(maps.Values(sections))
+	// Count the batch even if sending fails: that is what makes the gap visible.
+	o.batch.Number++
+	o.last = time.Now()
+	data, err := proto.Marshal(&o.batch)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return o.rdb.Publish(ctx, pixels, data).Err()
+}
+
+// Run flushes on every tick until ctx ends.
+func (o *Outbox) Run(ctx context.Context, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
@@ -41,44 +112,58 @@ func PublishPixels(ctx context.Context, rdb *redis.Client, node string, every ti
 		case <-ctx.Done():
 			return
 		case <-t.C:
-		}
-		msg.Updates = take()
-		if len(msg.Updates) == 0 && time.Since(last) < heartbeat {
-			continue
-		}
-		// Count the batch even if sending fails: that is what makes the gap visible.
-		msg.Number++
-		last = time.Now()
-		data, err := proto.Marshal(msg)
-		if err == nil {
-			pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			err = rdb.Publish(pctx, pixels, data).Err()
-			cancel()
-		}
-		if err != nil && ctx.Err() == nil {
-			slog.Warn("could not broadcast updates", "err", err)
+			if err := o.Flush(ctx); err != nil && ctx.Err() == nil {
+				slog.Warn("could not broadcast updates", "err", err)
+			}
 		}
 	}
 }
 
-// Gaps spots missed batches.
-type Gaps struct{ last map[string]*pb.Batch }
+// Inbox decides what a gateway should do with each batch.
+type Inbox struct {
+	last map[string]*pb.Batch
+	mu   sync.Mutex
+	// The newest claim seen on each chunk. A node that was frozen may send old
+	// updates when it wakes up, and those must not reach players.
+	epochs [canvas.NumChunks]uint64
+}
 
-// Missed records a batch and reports whether any before it were lost. A node
-// that restarted counts too, as it may have stopped before its final broadcast.
-func (g *Gaps) Missed(b *pb.Batch) bool {
-	if g.last == nil {
-		g.last = map[string]*pb.Batch{}
+// Saw notes a claim learned from elsewhere, so older updates are skipped sooner.
+func (in *Inbox) Saw(chunk int, epoch uint64) {
+	in.mu.Lock()
+	in.epochs[chunk] = max(in.epochs[chunk], epoch)
+	in.mu.Unlock()
+}
+
+// Open returns the updates to pass on, and whether players must reload because
+// some were lost.
+func (in *Inbox) Open(b *pb.Batch) (updates []byte, reload bool) {
+	if in.last == nil {
+		in.last = map[string]*pb.Batch{}
 	}
-	prev := g.last[b.Node]
-	g.last[b.Node] = &pb.Batch{Boot: b.Boot, Number: b.Number}
-	return prev != nil && (prev.Boot != b.Boot || b.Number != prev.Number+1)
+	prev := in.last[b.Node]
+	in.last[b.Node] = &pb.Batch{Boot: b.Boot, Number: b.Number}
+	// A restarted node counts from 1 again. If it crashed, whoever takes over its
+	// chunks asks for a resync, so a new boot is not a gap.
+	reload = prev != nil && prev.Boot == b.Boot && b.Number != prev.Number+1
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	for _, s := range b.Sections {
+		if s.Chunk >= canvas.NumChunks || s.Epoch < in.epochs[s.Chunk] {
+			continue
+		}
+		in.epochs[s.Chunk] = s.Epoch
+		updates = append(updates, s.Updates...)
+		reload = reload || s.Resync
+	}
+	return updates, reload
 }
 
 // Listener is what a gateway does with what it hears.
 type Listener struct {
+	Inbox   *Inbox
 	Updates func(data []byte) // live pixels to pass on
-	Missed  func()            // some were lost
+	Reload  func()            // some were lost
 	Online  func(total int)   // players across all gateways
 }
 
@@ -87,9 +172,9 @@ type Listener struct {
 func Listen(ctx context.Context, rdb *redis.Client, l Listener, started chan<- struct{}) {
 	sub := rdb.Subscribe(ctx, pixels, presence)
 	defer sub.Close()
-	for {
+	for confirmed := 0; confirmed < 2; { // one for each channel
 		if _, err := sub.Receive(ctx); err == nil {
-			break
+			confirmed++
 		} else if ctx.Err() != nil {
 			return
 		} else {
@@ -103,18 +188,23 @@ func Listen(ctx context.Context, rdb *redis.Client, l Listener, started chan<- s
 		n  int
 		at time.Time
 	}
-	var gaps Gaps
 	gateways := map[string]seen{}
-	ch := sub.Channel() // reconnects and resubscribes by itself
+	ch := sub.ChannelWithSubscriptions() // reconnects and resubscribes by itself
 	for {
-		var m *redis.Message
+		var got any
 		select {
 		case <-ctx.Done():
 			return
-		case m = <-ch:
+		case got = <-ch:
 		}
-		if m == nil {
+		if got == nil {
 			return
+		}
+		m, ok := got.(*redis.Message)
+		if !ok { // subscribed again, so we were cut off for a while
+			slog.Warn("reconnected to redis, players will reload")
+			l.Reload()
+			continue
 		}
 		if m.Channel == presence {
 			id, count, _ := strings.Cut(m.Payload, " ")
@@ -134,15 +224,16 @@ func Listen(ctx context.Context, rdb *redis.Client, l Listener, started chan<- s
 		var b pb.Batch
 		if err := proto.Unmarshal([]byte(m.Payload), &b); err != nil {
 			slog.Error("unreadable batch", "err", err)
-			l.Missed()
+			l.Reload()
 			continue
 		}
-		if len(b.Updates) > 0 {
-			l.Updates(b.Updates)
+		updates, reload := l.Inbox.Open(&b)
+		if len(updates) > 0 {
+			l.Updates(updates)
 		}
-		if gaps.Missed(&b) {
+		if reload {
 			slog.Warn("missed updates, players will reload", "node", b.Node)
-			l.Missed()
+			l.Reload()
 		}
 	}
 }

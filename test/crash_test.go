@@ -11,15 +11,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"maps"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -29,6 +28,7 @@ import (
 
 	"github.com/njeri-max/pixel-siege/internal/api"
 	"github.com/njeri-max/pixel-siege/internal/canvas"
+	"github.com/njeri-max/pixel-siege/internal/coord"
 	"github.com/njeri-max/pixel-siege/internal/hub"
 	"github.com/njeri-max/pixel-siege/internal/ring"
 )
@@ -37,6 +37,7 @@ const (
 	broker  = "127.0.0.1:19092"
 	storage = "127.0.0.1:8333"
 	redis   = "127.0.0.1:6379"
+	etcd    = "127.0.0.1:2379"
 )
 
 var names = []string{"canvas-1", "canvas-2", "canvas-3"}
@@ -47,22 +48,20 @@ type game struct {
 	t     *testing.T
 	bin   string
 	topic string
-	nodes string
 	addrs map[string]string
 	procs map[string]*exec.Cmd
 
 	mu         sync.Mutex
 	next       int
-	acked      map[int]uint8 // pixel index -> team
-	owners     []string
-	ackedBy    map[string]int
+	acked      map[int]uint8         // pixel index -> team
+	ackedOn    [canvas.NumChunks]int // chunk -> pixels acknowledged
 	unanswered int
 	refused    int
 }
 
 func newGame(t *testing.T) *game {
 	t.Helper()
-	for _, addr := range []string{broker, storage, redis} {
+	for _, addr := range []string{broker, storage, redis, etcd} {
 		c, err := net.DialTimeout("tcp", addr, time.Second)
 		if err != nil {
 			t.Fatalf("%v (run `make infra` first)", err)
@@ -72,8 +71,7 @@ func newGame(t *testing.T) *game {
 	// A new topic and bucket per run: every pixel starts blank, so finding it
 	// painted later can only mean that it survived.
 	g := &game{t: t, bin: t.TempDir(), topic: "crash-" + strconv.FormatInt(time.Now().UnixNano(), 36),
-		addrs: map[string]string{}, procs: map[string]*exec.Cmd{}, acked: map[int]uint8{},
-		ackedBy: map[string]int{}, owners: ring.Assign(names, canvas.NumChunks)}
+		addrs: map[string]string{}, procs: map[string]*exec.Cmd{}, acked: map[int]uint8{}}
 	if out, err := exec.Command("go", "build", "-o", g.bin, "../cmd/...").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
@@ -85,11 +83,6 @@ func newGame(t *testing.T) *game {
 		g.addrs[n] = l.Addr().String()
 		l.Close()
 	}
-	var list []string
-	for _, n := range names {
-		list = append(list, n+"="+g.addrs[n])
-	}
-	g.nodes = strings.Join(list, ",")
 	t.Cleanup(func() {
 		for name := range g.procs {
 			g.kill(name)
@@ -107,17 +100,52 @@ func newGame(t *testing.T) *game {
 		g.start(n)
 	}
 	g.start("gateway")
-	g.waitReady()
+	g.settled()
 	return g
+}
+
+// settled waits until the running nodes have shared out the chunks exactly as the
+// ring says and the gateway can reach all of them. Faults are only interesting
+// once every node owns something.
+func (g *game) settled() {
+	g.t.Helper()
+	notes, err := coord.Connect([]string{etcd}, "/"+g.topic)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	defer notes.Close()
+	var running []string
+	for name := range g.procs {
+		if name != "gateway" {
+			running = append(running, name)
+		}
+	}
+	want := ring.Assign(running, canvas.NumChunks)
+	g.eventually("chunks to be shared out", func() bool {
+		s, err := notes.Read(context.Background())
+		if err != nil {
+			return false
+		}
+		for id, cl := range s.Claims {
+			if cl.Node != want[id] {
+				return false
+			}
+		}
+		return true
+	})
+	g.waitReady()
+	g.eventually("the canvas to load", func() bool { _, err := g.canvas(); return err == nil })
 }
 
 func (g *game) start(name string) {
 	g.t.Helper()
-	cmd := exec.Command(filepath.Join(g.bin, "canvas"), "-name", name, "-nodes", g.nodes, "-addr", g.addrs[name],
-		"-brokers", broker, "-topic", g.topic, "-s3", storage, "-bucket", g.topic, "-redis", redis, "-snapshot-every", "1s")
+	cmd := exec.Command(filepath.Join(g.bin, "canvas"), "-name", name, "-addr", g.addrs[name], "-advertise", g.addrs[name],
+		"-brokers", broker, "-topic", g.topic, "-s3", storage, "-bucket", g.topic, "-redis", redis,
+		"-etcd", etcd, "-prefix", "/"+g.topic, "-snapshot-every", "1s")
 	if name == "gateway" {
 		// All games share one Redis, but they never run at the same time.
-		cmd = exec.Command(filepath.Join(g.bin, "gateway"), "-addr", g.addrs[name], "-nodes", g.nodes, "-redis", redis, "-web", "")
+		cmd = exec.Command(filepath.Join(g.bin, "gateway"), "-addr", g.addrs[name], "-etcd", etcd,
+			"-prefix", "/"+g.topic, "-redis", redis, "-web", "")
 	}
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
@@ -198,7 +226,7 @@ func (g *game) paintOnce(ctx context.Context) {
 			g.mu.Lock()
 			if r.T == "ack" {
 				g.acked[i] = pending[i]
-				g.ackedBy[g.owners[canvas.ChunkOf(i%canvas.Size, i/canvas.Size)]]++
+				g.ackedOn[canvas.ChunkOf(i%canvas.Size, i/canvas.Size)]++
 			} else {
 				g.refused++
 			}
@@ -330,34 +358,103 @@ func (g *game) verify(v *viewer, what string) {
 		what, len(g.acked), g.unanswered, g.refused, v.reloads)
 }
 
-func (g *game) ackedCounts() map[string]int {
+func (g *game) counts() [canvas.NumChunks]int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return maps.Clone(g.ackedBy)
+	return g.ackedOn
 }
 
+func (g *game) total() (n int) {
+	for _, c := range g.counts() {
+		n += c
+	}
+	return n
+}
+
+// healed waits until every chunk has accepted a new pixel and returns how long
+// that took. Something must be painting.
+func (g *game) healed() time.Duration {
+	g.t.Helper()
+	begin := time.Now()
+	time.Sleep(300 * time.Millisecond) // let answers from before the fault arrive
+	before := g.counts()
+	g.eventually("every chunk to accept pixels", func() bool {
+		for id, n := range g.counts() {
+			if n == before[id] {
+				return false
+			}
+		}
+		return true
+	})
+	return time.Since(begin).Round(10 * time.Millisecond)
+}
+
+func (v *viewer) loads() int { v.mu.Lock(); defer v.mu.Unlock(); return v.reloads }
+
+// A node dies and stays dead. The others must take over, and share again when it
+// returns.
 func TestCanvasNodeCrash(t *testing.T) {
 	g := newGame(t)
 	v := g.watch()
-	for _, victim := range names {
-		stop := g.paint()
-		time.Sleep(1500 * time.Millisecond)
-		g.kill(victim)
-		time.Sleep(200 * time.Millisecond)
-		before := g.ackedCounts()
-		time.Sleep(time.Second)
-		after := g.ackedCounts()
-		for _, n := range names {
-			if worked := after[n] > before[n]; worked == (n == victim) {
-				t.Errorf("%s down: %s acknowledged %d pixels", victim, n, after[n]-before[n])
-			}
-		}
-		g.start(victim)
-		took := g.waitReady()
-		time.Sleep(300 * time.Millisecond)
-		stop()
-		g.verify(v, fmt.Sprintf("killed %s, back in %v", victim, took.Round(time.Millisecond)))
+	stop := g.paint()
+	g.healed()
+	g.kill("canvas-2")
+	after := g.healed()
+	g.kill("canvas-3") // now one node has everything
+	again := g.healed()
+	g.start("canvas-2")
+	g.start("canvas-3")
+	g.settled()
+	back := g.healed()
+	stop()
+	g.verify(v, fmt.Sprintf("3 nodes to 2 healed in %v, to 1 in %v, back to 3 (last chunk after %v)", after, again, back))
+}
+
+// A node freezes for long enough to be replaced, then wakes up with pixels still
+// in its hands, believing nothing has happened.
+func TestFrozenNode(t *testing.T) {
+	g := newGame(t)
+	v := g.watch()
+	stop := g.paint()
+	g.healed()
+	frozen := g.procs["canvas-1"]
+	frozen.Process.Signal(syscall.SIGSTOP)
+	after := g.healed()
+	frozen.Process.Signal(syscall.SIGCONT)
+	exited := make(chan struct{})
+	go func() { frozen.Wait(); close(exited) }()
+	select {
+	case <-exited:
+	case <-time.After(10 * time.Second):
+		t.Error("a deposed node should notice and stop")
 	}
+	delete(g.procs, "canvas-1")
+	time.Sleep(500 * time.Millisecond)
+	stop()
+	g.verify(v, fmt.Sprintf("frozen node replaced in %v", after))
+}
+
+// A node is asked to stop, as in an upgrade. Players should barely notice.
+func TestPoliteShutdown(t *testing.T) {
+	g := newGame(t)
+	v := g.watch()
+	stop := g.paint()
+	g.healed()
+	loads := v.loads()
+	g.procs["canvas-1"].Process.Signal(syscall.SIGTERM)
+	after := g.healed()
+	if err := g.procs["canvas-1"].Wait(); err != nil {
+		t.Error("exit:", err)
+	}
+	delete(g.procs, "canvas-1")
+	stop()
+	if n := v.loads(); n != loads {
+		t.Errorf("the viewer had to reload %d times", n-loads)
+	}
+	if after > 2*time.Second {
+		t.Errorf("handover took %v", after)
+	}
+	g.verify(v, fmt.Sprintf("handed over in %v", after))
 }
 
 func TestGatewayCrash(t *testing.T) {
@@ -391,23 +488,17 @@ func outage(t *testing.T, service string, placingWorks bool) {
 	time.Sleep(1500 * time.Millisecond)
 	t.Cleanup(func() { exec.Command("docker-compose", "-f", "../deploy/compose.yml", "start", service).Run() })
 	compose(t, "kill", "-s", "SIGKILL", service)
-	total := func() (n int) {
-		for _, c := range g.ackedCounts() {
-			n += c
-		}
-		return n
-	}
-	before := total()
+	before := g.total()
 	time.Sleep(1500 * time.Millisecond)
-	if worked := total() > before; worked != placingWorks {
+	if worked := g.total() > before; worked != placingWorks {
 		t.Errorf("%s down: placing worked = %v, want %v", service, worked, placingWorks)
 	}
 	if _, err := g.canvas(); err != nil {
 		t.Errorf("%s down: the canvas must stay viewable: %v", service, err)
 	}
 	compose(t, "start", service)
-	back := total()
-	g.eventually("placing to work again", func() bool { return total() > back+500 })
+	back := g.total()
+	g.eventually("placing to work again", func() bool { return g.total() > back+500 })
 	stop()
 	stop = func() {}
 	for _, n := range names { // rebuild purely from what was stored
@@ -420,3 +511,4 @@ func outage(t *testing.T, service string, placingWorks bool) {
 
 func TestEventLogCrash(t *testing.T) { outage(t, "redpanda", false) }
 func TestRedisCrash(t *testing.T)    { outage(t, "redis", true) }
+func TestEtcdCrash(t *testing.T)     { outage(t, "etcd", true) }

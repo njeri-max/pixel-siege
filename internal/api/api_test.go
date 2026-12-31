@@ -23,9 +23,10 @@ func start(t *testing.T) (*httptest.Server, context.Context) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
 	h, batch := hub.New(), &hub.Batch{}
-	w := world.New(eventlog.NewMemory(canvas.NumChunks), &snapshot.Memory{}, canvas.All(), batch.Add)
+	w := world.New(eventlog.NewMemory(canvas.NumChunks), &snapshot.Memory{}, world.Hooks{Pixel: batch.Add})
 	s := &Server{Hub: h, World: w}
 	go w.Run(ctx)
+	w.OwnAll(ctx, 1)
 	for !s.World.Ready() {
 		time.Sleep(time.Millisecond)
 	}
@@ -78,7 +79,7 @@ func TestPixelReachesOtherPlayerAndSnapshot(t *testing.T) {
 
 	var ack Reply
 	json.Unmarshal(read(t, ctx, alice, websocket.MessageText), &ack)
-	if ack.T != "ack" || ack.ID != "a1" || ack.Seq != 1 {
+	if ack.T != "ack" || ack.ID != "a1" || ack.Seq == 0 {
 		t.Fatalf("ack = %+v", ack)
 	}
 	if got := read(t, ctx, bob, websocket.MessageBinary); string(got) != "\x01\x2c\x00\x07\x02" {
@@ -109,7 +110,7 @@ func TestBadMessagesGetErrorsNotDisconnects(t *testing.T) {
 }
 
 func TestRefusesPlayersWhileRecovering(t *testing.T) {
-	s := &Server{Hub: hub.New(), World: world.New(eventlog.NewMemory(canvas.NumChunks), &snapshot.Memory{}, canvas.All(), nil)}
+	s := &Server{Hub: hub.New(), World: world.New(eventlog.NewMemory(canvas.NumChunks), &snapshot.Memory{}, world.Hooks{})}
 	for path, want := range map[string]int{"/healthz": 200, "/readyz": 503, "/api/canvas": 503, "/ws": 503} {
 		rec := httptest.NewRecorder()
 		s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", path, nil))

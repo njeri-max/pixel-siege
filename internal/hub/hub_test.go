@@ -3,6 +3,7 @@ package hub
 import (
 	"bytes"
 	"testing"
+	"time"
 
 	"github.com/njeri-max/pixel-siege/internal/canvas"
 )
@@ -38,4 +39,22 @@ func TestSlowClientIsDroppedWithoutHurtingOthers(t *testing.T) {
 	if len(fast.Out) != 5 {
 		t.Fatalf("fast client got %d messages", len(fast.Out))
 	}
+}
+
+func TestReloadsAreCombined(t *testing.T) {
+	h := New()
+	before := h.Join(1)
+	for range 5 {
+		h.Reload()
+	}
+	<-before.Done
+	after := h.Join(1)
+	time.Sleep(400 * time.Millisecond)
+	select {
+	case <-after.Done:
+		t.Fatal("one incident caused two reloads")
+	default:
+	}
+	h.Reload()
+	<-after.Done
 }

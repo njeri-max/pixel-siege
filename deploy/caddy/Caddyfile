@@ -1,0 +1,15 @@
+:8080 {
+	reverse_proxy {
+		# Ask Docker which gateways exist right now, so scaling needs no edit here.
+		dynamic a {
+			name gateway
+			port 8080
+			refresh 1s
+		}
+		# A WebSocket lasts for hours, so count open connections, not requests.
+		lb_policy least_conn
+		# If a gateway cannot be reached, try another and avoid it for a while.
+		lb_try_duration 3s
+		fail_duration 5s
+	}
+}

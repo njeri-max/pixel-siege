@@ -21,12 +21,7 @@ type Server struct {
 	World *world.World
 }
 
-var errRecovering = status.Error(codes.Unavailable, "recovering the canvas")
-
 func (s *Server) Play(stream grpc.BidiStreamingServer[pb.PlaceRequest, pb.PlaceReply]) error {
-	if !s.World.Ready() {
-		return errRecovering
-	}
 	ctx := stream.Context()
 	// out can hold a reply for every slot, so queueing a reply never blocks.
 	slots := make(chan struct{}, maxInFlight)
@@ -65,16 +60,13 @@ func (s *Server) Play(stream grpc.BidiStreamingServer[pb.PlaceRequest, pb.PlaceR
 }
 
 func (s *Server) GetChunks(_ context.Context, req *pb.GetChunksRequest) (*pb.GetChunksReply, error) {
-	if !s.World.Ready() {
-		return nil, errRecovering
-	}
 	if len(req.Chunks) > canvas.NumChunks {
 		return nil, status.Error(codes.InvalidArgument, "too many chunks")
 	}
 	reply := &pb.GetChunksReply{}
 	for _, id := range req.Chunks {
-		if !s.World.Owns(int(id)) {
-			return nil, status.Error(codes.FailedPrecondition, world.ErrNotOwner.Error())
+		if !s.World.Serving(int(id)) {
+			return nil, status.Error(codes.Unavailable, world.ErrNotOwner.Error())
 		}
 		seq, px := s.World.Canvas.Export(int(id))
 		reply.Chunks = append(reply.Chunks, &pb.Chunk{Id: id, Seq: seq, Pixels: px})

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kadm"
@@ -112,26 +113,70 @@ func (k *Kafka) Bounds(ctx context.Context) (start, end []int64, err error) {
 	return start, end, err
 }
 
-func (k *Kafka) Tail(ctx context.Context, from []int64, fn func(int, int64, []byte)) error {
+func (k *Kafka) Follow() Follower { return &kafkaFollower{k: k, started: make(chan struct{})} }
+
+type kafkaFollower struct {
+	k       *Kafka
+	mu      sync.Mutex
+	client  *kgo.Client // created by the first Add, as it cannot start out empty
+	err     error
+	started chan struct{}
+}
+
+func (f *kafkaFollower) Add(from map[int]int64) {
+	if len(from) == 0 {
+		return
+	}
 	offsets := make(map[int32]kgo.Offset, len(from))
 	for p, o := range from {
-		if o >= 0 {
-			offsets[int32(p)] = kgo.NewOffset().At(o)
-		}
+		offsets[int32(p)] = kgo.NewOffset().At(o)
 	}
-	consumer, err := kgo.NewClient(
-		kgo.SeedBrokers(k.brokers...),
-		kgo.ConsumePartitions(map[string]map[int32]kgo.Offset{k.topic: offsets}),
+	add := map[string]map[int32]kgo.Offset{f.k.topic: offsets}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.client != nil {
+		f.client.AddConsumePartitions(add)
+		return
+	}
+	if f.err != nil {
+		return
+	}
+	f.client, f.err = kgo.NewClient(
+		kgo.SeedBrokers(f.k.brokers...),
+		kgo.ConsumePartitions(add),
+		kgo.FetchMaxWait(500*time.Millisecond),
 		// If our position no longer exists, stop. Silently jumping elsewhere
 		// would leave this server with a different world from everyone else.
 		kgo.ConsumeResetOffset(kgo.NoResetOffset()),
 	)
-	if err != nil {
-		return err
+	close(f.started)
+}
+
+func (f *kafkaFollower) Remove(partitions []int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.client == nil || len(partitions) == 0 {
+		return
 	}
-	defer consumer.Close()
+	var ps []int32
+	for _, p := range partitions {
+		ps = append(ps, int32(p))
+	}
+	f.client.RemoveConsumePartitions(map[string][]int32{f.k.topic: ps})
+}
+
+func (f *kafkaFollower) Run(ctx context.Context, fn func(int, int64, []byte)) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-f.started:
+	}
+	if f.err != nil {
+		return f.err
+	}
+	defer f.client.Close()
 	for {
-		fetches := consumer.PollFetches(ctx)
+		fetches := f.client.PollFetches(ctx)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

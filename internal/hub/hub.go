@@ -4,6 +4,8 @@ package hub
 import (
 	"encoding/binary"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/njeri-max/pixel-siege/internal/canvas"
 )
@@ -46,10 +48,15 @@ type Batch struct {
 // Add queues an update. It never waits for the network.
 func (b *Batch) Add(e canvas.Event) {
 	b.mu.Lock()
-	b.buf = binary.BigEndian.AppendUint16(b.buf, uint16(e.X))
-	b.buf = binary.BigEndian.AppendUint16(b.buf, uint16(e.Y))
-	b.buf = append(b.buf, e.Team)
+	b.buf = AppendUpdate(b.buf, e)
 	b.mu.Unlock()
+}
+
+// AppendUpdate adds one pixel in the format browsers read.
+func AppendUpdate(buf []byte, e canvas.Event) []byte {
+	buf = binary.BigEndian.AppendUint16(buf, uint16(e.X))
+	buf = binary.BigEndian.AppendUint16(buf, uint16(e.Y))
+	return append(buf, e.Team)
 }
 
 // Take returns everything added since the last call, or nil.
@@ -64,6 +71,8 @@ func (b *Batch) Take() []byte {
 type Hub struct {
 	mu      sync.RWMutex
 	clients map[*Client]struct{}
+
+	reloading atomic.Bool
 }
 
 func New() *Hub { return &Hub{clients: map[*Client]struct{}{}} }
@@ -103,5 +112,16 @@ func (h *Hub) DropAll() {
 	defer h.mu.RUnlock()
 	for c := range h.clients {
 		c.drop()
+	}
+}
+
+// Reload drops everyone shortly. Requests that come close together, as they do
+// when several servers take over from one, are answered with a single reload.
+func (h *Hub) Reload() {
+	if h.reloading.CompareAndSwap(false, true) {
+		time.AfterFunc(250*time.Millisecond, func() {
+			h.reloading.Store(false) // first, so a request from now on is not missed
+			h.DropAll()
+		})
 	}
 }

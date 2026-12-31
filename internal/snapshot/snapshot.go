@@ -29,42 +29,59 @@ type Store interface {
 	Get(ctx context.Context, key string) ([]byte, error) // ErrNotFound if absent
 }
 
-const version = 1
+// Chunk is what a snapshot holds.
+type Chunk struct {
+	Seq    uint64 // how much of the log it includes
+	Epoch  uint64 // the newest claim on the chunk up to that point
+	Pixels []byte
+}
 
-// Encode packs a chunk as: version, sequence number, checksum, gzipped pixels.
-func Encode(seq uint64, px []byte) []byte {
-	var b bytes.Buffer
-	b.WriteByte(version)
-	b.Write(binary.BigEndian.AppendUint64(nil, seq))
-	b.Write(binary.BigEndian.AppendUint32(nil, checksum(seq, px)))
-	gz := gzip.NewWriter(&b)
-	gz.Write(px)
+// Version 1 had no epoch. Old snapshots are still read, as epoch 0.
+const version = 2
+
+// Encode packs a chunk as: version, seq, epoch, checksum, gzipped pixels.
+func Encode(c Chunk) []byte {
+	b := bytes.NewBuffer([]byte{version})
+	b.Write(binary.BigEndian.AppendUint64(nil, c.Seq))
+	b.Write(binary.BigEndian.AppendUint64(nil, c.Epoch))
+	b.Write(binary.BigEndian.AppendUint32(nil, checksum(b.Bytes()[1:], c.Pixels)))
+	gz := gzip.NewWriter(b)
+	gz.Write(c.Pixels)
 	gz.Close()
 	return b.Bytes()
 }
 
 // Decode unpacks a chunk of exactly size pixels.
-func Decode(data []byte, size int) (seq uint64, px []byte, err error) {
-	if len(data) < 13 || data[0] != version {
-		return 0, nil, ErrCorrupt
+func Decode(data []byte, size int) (Chunk, error) {
+	numbers := 16 // bytes of seq and epoch
+	if len(data) > 0 && data[0] == 1 {
+		numbers = 8
+	} else if len(data) == 0 || data[0] != version {
+		return Chunk{}, ErrCorrupt
 	}
-	seq = binary.BigEndian.Uint64(data[1:])
-	gz, err := gzip.NewReader(bytes.NewReader(data[13:]))
+	if len(data) < 1+numbers+4 {
+		return Chunk{}, ErrCorrupt
+	}
+	header, rest := data[1:1+numbers], data[1+numbers:]
+	c := Chunk{Seq: binary.BigEndian.Uint64(header)}
+	if numbers == 16 {
+		c.Epoch = binary.BigEndian.Uint64(header[8:])
+	}
+	gz, err := gzip.NewReader(bytes.NewReader(rest[4:]))
 	if err != nil {
-		return 0, nil, ErrCorrupt
+		return Chunk{}, ErrCorrupt
 	}
-	px, err = io.ReadAll(io.LimitReader(gz, int64(size)+1))
-	if err != nil || len(px) != size || checksum(seq, px) != binary.BigEndian.Uint32(data[9:]) {
-		return 0, nil, ErrCorrupt
+	c.Pixels, err = io.ReadAll(io.LimitReader(gz, int64(size)+1))
+	if err != nil || len(c.Pixels) != size || checksum(header, c.Pixels) != binary.BigEndian.Uint32(rest) {
+		return Chunk{}, ErrCorrupt
 	}
-	return seq, px, nil
+	return c, nil
 }
 
-// checksum covers the sequence number too: right pixels at the wrong log
-// position would be just as harmful as wrong pixels.
-func checksum(seq uint64, px []byte) uint32 {
-	sum := crc32.ChecksumIEEE(binary.BigEndian.AppendUint64(nil, seq))
-	return crc32.Update(sum, crc32.IEEETable, px)
+// checksum covers the numbers too: right pixels at the wrong log position would
+// be just as harmful as wrong pixels.
+func checksum(header, px []byte) uint32 {
+	return crc32.Update(crc32.ChecksumIEEE(header), crc32.IEEETable, px)
 }
 
 // Memory is a Store for tests and infrastructure-free play.
@@ -102,7 +119,11 @@ func (s *S3) EnsureBucket(ctx context.Context) error {
 	if err != nil || ok {
 		return err
 	}
-	return s.client.MakeBucket(ctx, s.bucket, minio.MakeBucketOptions{})
+	err = s.client.MakeBucket(ctx, s.bucket, minio.MakeBucketOptions{})
+	if minio.ToErrorResponse(err).Code == "BucketAlreadyOwnedByYou" {
+		return nil // another node was just ahead of us
+	}
+	return err
 }
 
 func (s *S3) Put(ctx context.Context, key string, data []byte) error {

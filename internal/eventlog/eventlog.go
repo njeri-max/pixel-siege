@@ -4,6 +4,7 @@ package eventlog
 
 import (
 	"context"
+	"maps"
 	"sync"
 )
 
@@ -19,11 +20,23 @@ type Log interface {
 	// offset the next record will get.
 	Bounds(ctx context.Context) (start, end []int64, err error)
 
-	// Tail calls fn for every record at or after from[partition], then waits for
-	// more until ctx ends. A negative from skips that partition entirely. Each partition is delivered in order.
-	Tail(ctx context.Context, from []int64, fn func(partition int, offset int64, data []byte)) error
+	// Follow returns a follower with no partitions yet.
+	Follow() Follower
 
 	Close()
+}
+
+// Follower reads chosen partitions as they grow.
+type Follower interface {
+	// Add starts reading a partition at an offset, and Remove stops. Both may be
+	// called while Run is running.
+	Add(from map[int]int64)
+	Remove(partitions []int)
+
+	// Run calls fn for every record until ctx ends. Each partition is delivered in
+	// order, and fn is never called twice at once. A few records may still arrive
+	// just after Remove.
+	Run(ctx context.Context, fn func(partition int, offset int64, data []byte)) error
 }
 
 type memRecord struct {
@@ -62,26 +75,60 @@ func (m *Memory) Bounds(context.Context) (start, end []int64, err error) {
 	return make([]int64, len(m.next)), append([]int64(nil), m.next...), nil
 }
 
-func (m *Memory) Tail(ctx context.Context, from []int64, fn func(int, int64, []byte)) error {
-	for i := 0; ; {
-		m.mu.Lock()
-		batch, grew := m.records[i:], m.grew
-		m.mu.Unlock()
-		for _, r := range batch {
-			if from[r.partition] >= 0 && r.offset >= from[r.partition] {
+func (m *Memory) Close() {}
+
+func (m *Memory) Follow() Follower {
+	return &memFollower{log: m, next: map[int]int64{}, changed: make(chan struct{}, 1)}
+}
+
+type memFollower struct {
+	log     *Memory
+	mu      sync.Mutex
+	next    map[int]int64
+	changed chan struct{}
+}
+
+func (f *memFollower) Add(from map[int]int64) {
+	f.mu.Lock()
+	maps.Copy(f.next, from)
+	f.mu.Unlock()
+	select {
+	case f.changed <- struct{}{}:
+	default:
+	}
+}
+
+func (f *memFollower) Remove(partitions []int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, p := range partitions {
+		delete(f.next, p)
+	}
+}
+
+func (f *memFollower) Run(ctx context.Context, fn func(int, int64, []byte)) error {
+	for seen := 0; ; {
+		f.log.mu.Lock()
+		all, grew := f.log.records, f.log.grew
+		f.log.mu.Unlock()
+		for _, r := range all[seen:] {
+			f.mu.Lock()
+			next, ok := f.next[r.partition]
+			if ok = ok && r.offset == next; ok {
+				f.next[r.partition]++
+			}
+			f.mu.Unlock()
+			if ok {
 				fn(r.partition, r.offset, r.data)
 			}
 		}
-		i += len(batch)
-		if len(batch) > 0 {
-			continue
-		}
+		seen = len(all)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-grew:
+		case <-f.changed:
+			seen = 0 // a new partition may start anywhere, so look again
 		}
 	}
 }
-
-func (m *Memory) Close() {}

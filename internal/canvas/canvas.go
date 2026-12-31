@@ -31,6 +31,7 @@ type Event struct {
 	Seq   uint64
 	X, Y  int
 	Team  uint8
+	Epoch uint64 // which claim on the chunk it was written under
 }
 
 type chunk struct {
@@ -128,13 +129,4 @@ func Blit(world []byte, id int, px []byte) {
 	for row := range ChunkSize {
 		copy(world[(y0+row)*Size+x0:], px[row*ChunkSize:(row+1)*ChunkSize])
 	}
-}
-
-// All lists every chunk, for a server that owns the whole world.
-func All() []int {
-	ids := make([]int, NumChunks)
-	for i := range ids {
-		ids[i] = i
-	}
-	return ids
 }
