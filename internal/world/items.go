@@ -96,6 +96,23 @@ func (e *effects) blocked(x, y int, team uint8, now int64) bool {
 	return false
 }
 
+// apply works out which pixels a record paints, if any. The record must have
+// passed the fence. The error says why a pixel was refused.
+func (e *effects) apply(id int, r record.Record) ([]canvas.Point, error) {
+	e.tick(r.At)
+	if r.Item != "" {
+		return e.use(id, r), nil
+	}
+	if !r.Pixel() || canvas.Validate(r.X, r.Y, r.Team) != nil || canvas.ChunkOf(r.X, r.Y) != id {
+		return nil, nil
+	}
+	// Pixels from before shields existed have no time, and no shields either.
+	if e.blocked(r.X, r.Y, r.Team, e.Clock) {
+		return nil, ErrShielded
+	}
+	return []canvas.Point{{X: r.X, Y: r.Y}}, nil
+}
+
 // use applies an item record and returns the pixels it paints. The first record of
 // an order decides; later ones are repeated deliveries and change nothing. That
 // goes for cancelling as well: if the bomb was first it is too late to cancel, and

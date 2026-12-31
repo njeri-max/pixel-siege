@@ -1,0 +1,120 @@
+# The canvas nodes keep their names when they restart, so they get the same chunks
+# back. That is why this is a StatefulSet, although they store nothing themselves.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: canvas }
+spec:
+  serviceName: canvas
+  replicas: 3
+  podManagementPolicy: Parallel
+  selector: { matchLabels: { app: canvas } }
+  template:
+    metadata: { labels: { app: canvas } }
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: canvas
+          image: pixel-siege:local
+          command: [/bin/canvas, -advertise=$(POD_IP):9000, -brokers=redpanda:9092, -s3=storage:8333, -redis=redis:6379, -etcd=etcd:2379]
+          envFrom:
+            - configMapRef: { name: defaults }
+            - secretRef: { name: env }
+          env: [{ name: POD_IP, valueFrom: { fieldRef: { fieldPath: status.podIP } } }]
+          readinessProbe: { tcpSocket: { port: 9000 }, periodSeconds: 3 }
+          resources: { requests: { cpu: 50m, memory: 32Mi }, limits: { memory: 128Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: canvas }
+spec: { clusterIP: None, selector: { app: canvas }, ports: [{ port: 9000 }] }
+---
+# When Kubernetes wants to move things around, it may only take one node at a time.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: canvas }
+spec: { maxUnavailable: 1, selector: { matchLabels: { app: canvas } } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: shop }
+spec:
+  selector: { matchLabels: { app: shop } }
+  template:
+    metadata: { labels: { app: shop } }
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: shop
+          image: pixel-siege:local
+          command: [/bin/shop, -brokers=redpanda:9092, -etcd=etcd:2379, -redis=redis:6379]
+          envFrom:
+            - configMapRef: { name: defaults }
+            - secretRef: { name: env }
+          env: [{ name: DATABASE_URL, value: "postgres://siege:$(POSTGRES_PASSWORD)@postgres:5432/siege" }]
+          readinessProbe: { tcpSocket: { port: 9100 }, periodSeconds: 3 }
+          resources: { requests: { cpu: 50m, memory: 32Mi }, limits: { memory: 128Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: shop }
+spec: { selector: { app: shop }, ports: [{ port: 9100 }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: scores }
+spec:
+  selector: { matchLabels: { app: scores } }
+  template:
+    metadata: { labels: { app: scores } }
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: scores
+          image: pixel-siege:local
+          command: [/bin/scores, -brokers=redpanda:9092, -redis=redis:6379]
+          envFrom:
+            - configMapRef: { name: defaults }
+            - secretRef: { name: env }
+          resources: { requests: { cpu: 50m, memory: 32Mi }, limits: { memory: 128Mi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: historian }
+spec:
+  selector: { matchLabels: { app: historian } }
+  template:
+    metadata: { labels: { app: historian } }
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: historian
+          image: pixel-siege:local
+          command: [/bin/historian, "-addr=:9300", -brokers=redpanda:9092, -redis=redis:6379]
+          envFrom:
+            - configMapRef: { name: defaults }
+            - secretRef: { name: env }
+          readinessProbe: { tcpSocket: { port: 9300 }, periodSeconds: 3 }
+          resources: { requests: { cpu: 50m, memory: 32Mi }, limits: { memory: 128Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: historian }
+spec: { selector: { app: historian }, ports: [{ port: 9300 }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: swarm }
+spec:
+  selector: { matchLabels: { app: swarm } }
+  template:
+    metadata: { labels: { app: swarm } }
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: swarm
+          image: pixel-siege:local
+          command: [/bin/swarm, -wait, "-url=ws://balancer:8080/ws", -redis=redis:6379]
+          envFrom:
+            - configMapRef: { name: defaults }
+            - secretRef: { name: env }
+          resources: { requests: { cpu: 50m, memory: 32Mi }, limits: { memory: 384Mi } }

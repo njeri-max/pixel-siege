@@ -112,7 +112,7 @@ func newGame(t *testing.T) *game {
 	// painted later can only mean that it survived.
 	g := &game{t: t, bin: programs(t), topic: "crash-" + strconv.FormatInt(time.Now().UnixNano(), 36),
 		key: auth.RandomKey(), ink: "1000000", addrs: map[string]string{}, procs: map[string]*exec.Cmd{}, acked: map[int]uint8{}}
-	for _, n := range append([]string{"gateway", "gateway-2", "shop", "shop-2"}, names...) {
+	for _, n := range append([]string{"gateway", "gateway-2", "shop", "shop-2", "historian"}, names...) {
 		l, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
@@ -211,6 +211,9 @@ func (g *game) start(name string) {
 		cmd = exec.Command(filepath.Join(g.bin, "shop"), "-addr", g.addrs[name], "-brokers", broker, "-topic", g.topic,
 			"-etcd", etcd, "-prefix", "/"+g.topic, "-schema", g.topic, "-give-up", "4s", "-name", name, "-redis", redis)
 		cmd.Env = append(os.Environ(), "DATABASE_URL="+database())
+	case "historian":
+		cmd = exec.Command(filepath.Join(g.bin, "historian"), "-addr", g.addrs[name], "-name", name, "-brokers", broker, "-topic", g.topic, "-redis", redis, "-every", "300ms")
+		cmd.Env = append(os.Environ(), "ANTHROPIC_API_KEY=") // tests must not spend money
 	case "scores", "scores-2":
 		cmd = exec.Command(filepath.Join(g.bin, "scores"), "-brokers", broker, "-topic", g.topic, "-redis", redis, "-scores", g.topic+":")
 	}

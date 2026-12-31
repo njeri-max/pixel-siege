@@ -6,7 +6,7 @@ scrape_configs:
   # Asking Docker's DNS means that new containers show up by themselves.
   - job_name: siege
     dns_sd_configs:
-      - { names: [gateway, canvas, scores, shop], type: A, port: 9200, refresh_interval: 5s }
+      - { names: [gateway, canvas, scores, shop, historian], type: A, port: 9200, refresh_interval: 5s }
     relabel_configs:
       - { source_labels: [__meta_dns_name], target_label: service }
   - job_name: event-log

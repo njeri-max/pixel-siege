@@ -11,7 +11,10 @@ header, aside, footer, #map, #join { position: fixed; background: #2d1b4ef2; bor
 header { top: 16px; left: 16px; padding: 12px 18px; }
 h1 { font-size: 24px; line-height: 1.05; font-weight: 900; }
 #status { font-size: 13px; color: #cdbbe8; }
-#control { font-size: 13px; color: #ffcb3d; }
+header a { font-size: 13px; color: #ffcb3d; margin-right: 10px; }
+#story { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); max-width: min(520px, calc(100% - 560px)); background: #2d1b4ef2; border-radius: 14px; box-shadow: 0 4px 0 #0e0719; padding: 10px 16px; text-align: center; text-wrap: balance; }
+#story small { color: #cdbbe8; font-weight: 600; margin-left: 6px; }
+@media (max-width: 900px) { #story { display: none; } }
 #status.bad { color: #ffcb3d; }
 aside { top: 16px; right: 16px; width: 220px; padding: 12px 16px; }
 #scores { display: grid; gap: 8px; }

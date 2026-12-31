@@ -1,1 +1,2 @@
 write_caching_default: "disabled"  # acknowledge only after the disk flush; topics cannot override it
+storage_min_free_bytes: 1073741824  # stop writing when less than 1 GB is free; the usual 5 GB is a lot on a laptop

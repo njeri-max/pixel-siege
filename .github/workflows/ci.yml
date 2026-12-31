@@ -35,3 +35,18 @@ jobs:
       - run: make crash
       - if: failure()
         run: docker-compose -f deploy/compose.yml ps -a; docker-compose -f deploy/compose.yml logs --tail 60
+  kubernetes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: which docker-compose || (printf '#!/bin/sh\nexec docker compose "$@"\n' | sudo tee /usr/local/bin/docker-compose && sudo chmod +x /usr/local/bin/docker-compose)
+      - run: make k8s
+      # A hundred bots play for real, and the timelapse has to show what they did.
+      - run: go run ./cmd/swarm -bots 100 -for 20s | tee result && grep -Eq 'acked=[0-9]{4,}' result && curl -sf --compressed 127.0.0.1:8080/api/timelapse | wc -c
+      - if: failure()
+        run: |
+          kubectl --context kind-siege -n siege get pods,hpa,events
+          kubectl --context kind-siege -n siege logs -l 'app in (canvas, gateway, shop, historian, redpanda)' --tail 30 --prefix

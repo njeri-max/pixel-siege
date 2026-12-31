@@ -125,6 +125,18 @@ services:
     restart: unless-stopped
     mem_limit: 128m
 
+  # Makes the timelapse and comments on the battle. Without a key for the Claude API
+  # it uses ready-made lines, so it costs nothing unless you ask for it.
+  historian:
+    image: pixel-siege:local
+    entrypoint: ["/bin/historian", "-metrics=:9200", "-addr=:9300", "-brokers=redpanda:9092", "-redis=redis:6379"]
+    environment:
+      <<: *go-env
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    depends_on: [redpanda, redis, canvas]
+    restart: unless-stopped
+    mem_limit: 128m
+
   # Bots, waiting for the control room to call them.
   swarm:
     image: pixel-siege:local

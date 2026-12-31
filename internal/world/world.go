@@ -307,23 +307,21 @@ func (w *World) read(id int, off int64, data []byte) {
 	if c.state == loading { // replayed history is old news to players
 		paint = nil
 	}
+	var points []canvas.Point
 	var refused error
 	if counts {
-		c.effects.tick(r.At)
-	}
-	if counts && r.Item != "" {
+		points, refused = c.effects.apply(id, r)
 		ev.Team = r.Team
-		w.Canvas.ApplyMany(ev, c.effects.use(id, r), paint)
+	}
+	if r.Item != "" {
+		w.Canvas.ApplyMany(ev, points, paint)
 	} else {
-		if counts && r.Pixel() {
-			// Pixels from before shields existed have no time, and no shields either.
-			if c.effects.blocked(r.X, r.Y, r.Team, c.effects.Clock) {
-				refused = ErrShielded
-			} else {
-				ev.X, ev.Y, ev.Team = r.X, r.Y, r.Team
-			}
+		if len(points) == 1 {
+			ev.X, ev.Y = points[0].X, points[0].Y
+		} else {
+			ev.Team = 0 // paints nothing and only moves the position forward
 		}
-		w.Canvas.Apply(ev, paint) // with no team it only moves the position forward
+		w.Canvas.Apply(ev, paint)
 	}
 
 	if r.Claim && r.Epoch == c.epoch && c.state == loading && counts {

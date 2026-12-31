@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Replay · Pixel Siege</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 2 2' shape-rendering='crispEdges'><path fill='%23ff5d47' d='M0 0h1v1H0z'/><path fill='%2327c2b5' d='M1 0h1v1H1z'/><path fill='%238bd450' d='M0 1h1v1H0z'/><path fill='%23ffcb3d' d='M1 1h1v1H1z'/></svg>">
+<link rel="stylesheet" href="/src/replay.css">
+</head>
+<body>
+<header>
+  <div><h1>The war so far</h1><p id="about">Loading the history…</p></div>
+  <a href="/">Back to the game</a>
+</header>
+<main>
+  <canvas id="film" width="256" height="256" role="img" aria-label="Timelapse of the canvas"></canvas>
+  <section id="score" aria-label="Territory at this moment"></section>
+</main>
+<div id="controls" hidden>
+  <button id="play" type="button">Pause</button>
+  <input id="seek" type="range" min="0" value="0" aria-label="Moment">
+  <output id="time" for="seek"></output>
+</div>
+<script type="module" src="/src/replay.ts"></script>
+</body>
+</html>

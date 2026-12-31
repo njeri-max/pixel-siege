@@ -1,4 +1,8 @@
 :8080 {
+	# The timelapse and the commentary have a server of their own.
+	@history path /api/timelapse /api/story
+	reverse_proxy @history historian:9300
+
 	reverse_proxy {
 		# Ask Docker which gateways exist right now, so scaling needs no edit here.
 		dynamic a {

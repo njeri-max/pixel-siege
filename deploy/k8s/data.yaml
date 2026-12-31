@@ -1,0 +1,155 @@
+# Everything that remembers something. One copy of each, as this is a laptop: a real
+# deployment would run three of these or rent them.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: redpanda }
+spec:
+  serviceName: redpanda
+  selector: { matchLabels: { app: redpanda } }
+  template:
+    metadata: { labels: { app: redpanda } }
+    spec:
+      enableServiceLinks: false
+      securityContext: { fsGroup: 101 }
+      containers:
+        - name: redpanda
+          image: docker.redpanda.com/redpandadata/redpanda@sha256:ba4172f2ca0b196344b96a41e0ce557ddd3fab46523b0724df313ab87886ecdd
+          args:
+            - redpanda
+            - start
+            - --smp=1
+            - --memory=600M
+            - --reserve-memory=0M
+            - --overprovisioned
+            - --unsafe-bypass-fsync=false # see compose.yml
+            - --node-id=0
+            - --kafka-addr=0.0.0.0:9092
+            - --advertise-kafka-addr=redpanda:9092
+            - --rpc-addr=0.0.0.0:33145
+            - --advertise-rpc-addr=redpanda:33145
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/redpanda/data }
+            - { name: bootstrap, mountPath: /etc/redpanda/.bootstrap.yaml, subPath: redpanda-bootstrap.yml }
+          readinessProbe: { tcpSocket: { port: 9092 }, periodSeconds: 3 }
+          resources: { requests: { cpu: 200m, memory: 700Mi }, limits: { memory: 900Mi } }
+      volumes:
+        - { name: bootstrap, configMap: { name: redpanda } }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: 5Gi } } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: redpanda }
+spec: { clusterIP: None, publishNotReadyAddresses: true, selector: { app: redpanda }, ports: [{ port: 9092 }] }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: storage }
+spec:
+  serviceName: storage
+  selector: { matchLabels: { app: storage } }
+  template:
+    metadata: { labels: { app: storage } }
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: storage
+          image: chrislusf/seaweedfs@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
+          args: [server, -dir=/data, -s3, -ip.bind=0.0.0.0, -master.volumeSizeLimitMB=64]
+          envFrom:
+            - configMapRef: { name: defaults }
+            - secretRef: { name: env } # wins over the defaults
+          env:
+            - { name: AWS_ACCESS_KEY_ID, value: $(S3_ACCESS_KEY) }
+            - { name: AWS_SECRET_ACCESS_KEY, value: $(S3_SECRET_KEY) }
+          volumeMounts: [{ name: data, mountPath: /data }]
+          readinessProbe: { tcpSocket: { port: 8333 }, periodSeconds: 3 }
+          resources: { requests: { cpu: 50m, memory: 200Mi }, limits: { memory: 400Mi } }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: 2Gi } } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: storage }
+spec: { selector: { app: storage }, ports: [{ port: 8333 }] }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: postgres }
+spec:
+  serviceName: postgres
+  selector: { matchLabels: { app: postgres } }
+  template:
+    metadata: { labels: { app: postgres } }
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: postgres
+          image: postgres@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+          args: [postgres, -c, shared_buffers=32MB, -c, max_connections=40]
+          envFrom:
+            - configMapRef: { name: defaults }
+            - secretRef: { name: env }
+          env: [{ name: POSTGRES_USER, value: siege }]
+          volumeMounts: [{ name: data, mountPath: /var/lib/postgresql }]
+          readinessProbe: { exec: { command: [pg_isready, -U, siege, -h, 127.0.0.1] }, periodSeconds: 3 }
+          resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 192Mi } }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: 1Gi } } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: postgres }
+spec: { selector: { app: postgres }, ports: [{ port: 5432 }] }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: etcd }
+spec:
+  serviceName: etcd
+  selector: { matchLabels: { app: etcd } }
+  template:
+    metadata: { labels: { app: etcd } }
+    spec:
+      enableServiceLinks: false # etcd would take ETCD_PORT for one of its settings
+      containers:
+        - name: etcd
+          image: gcr.io/etcd-development/etcd@sha256:330f243d2836a7d6af3d0468c64d308b7db17cc932e0836fabb0f2e28518c58b
+          args: [etcd, --data-dir=/data/etcd, "--listen-client-urls=http://0.0.0.0:2379", "--advertise-client-urls=http://etcd:2379", --auto-compaction-retention=1h]
+          volumeMounts: [{ name: data, mountPath: /data }]
+          readinessProbe: { httpGet: { path: /health, port: 2379 }, periodSeconds: 3 }
+          resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 256Mi } }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: 1Gi } } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: etcd }
+spec: { selector: { app: etcd }, ports: [{ port: 2379 }] }
+---
+# Forgetting is fine here, so no disk.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: redis }
+spec:
+  strategy: { type: Recreate } # never two at once, or half the players miss the updates
+  selector: { matchLabels: { app: redis } }
+  template:
+    metadata: { labels: { app: redis } }
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: redis
+          image: valkey/valkey@sha256:082126f460d612af52b7266ca1b20e870a2f03487c680fabd1d6c053f6d2d6b1
+          args: [valkey-server, --save, "", --appendonly, "no"]
+          readinessProbe: { tcpSocket: { port: 6379 }, periodSeconds: 3 }
+          resources: { requests: { cpu: 50m, memory: 32Mi }, limits: { memory: 128Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: redis }
+spec: { selector: { app: redis }, ports: [{ port: 6379 }] }

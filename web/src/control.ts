@@ -11,6 +11,7 @@ const GROUPS = [
   { service: "gateway", title: "Gateways", about: "Hold the players' connections.", plural: true, faults: ["crash"] },
   { service: "canvas", title: "Canvas nodes", about: "Each looks after part of the canvas.", plural: true, faults: ["crash", "slow", "fail"] },
   { service: "shop", title: "Shop", about: "Coins, bombs and shields.", plural: false, faults: ["crash", "slow", "fail"] },
+  { service: "historian", title: "Historian", about: "The timelapse and the commentary.", plural: false, faults: ["crash"] },
   { service: "scores", title: "Leaderboard", about: "Counts pixels from the event log.", plural: false, faults: ["crash"] },
 ];
 const FAULTS: Record<string, { label: string; amount: number; seconds: number; said: string }> = {

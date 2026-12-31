@@ -1,13 +1,6 @@
 import { Net, SIZE } from "./net";
+import { COLORS, EMPTY, TEAMS } from "./teams";
 
-const TEAMS = [
-  { name: "Ember", color: "#ff5d47" },
-  { name: "Tide", color: "#27c2b5" },
-  { name: "Moss", color: "#8bd450" },
-  { name: "Sol", color: "#ffcb3d" },
-];
-const EMPTY = "#33215a";
-const COLORS = [EMPTY, ...TEAMS.map((t) => t.color)];
 const RGB = COLORS.map((c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)));
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -176,6 +169,27 @@ async function showTop() {
   } catch (e) { console.warn(e); }
 }
 $("when").onclick = () => { ever = !ever; $("when").textContent = ever ? "All time" : "Today"; showTop(); };
+
+// --- Commentary ---
+async function showStory() {
+  let line = { text: "", by: "", at: 0 };
+  try {
+    const res = await fetch("/api/story");
+    if (res.ok) line = await res.json();
+  } catch { /* the game goes on without it */ }
+  $("story").hidden = !line.text || Date.now() - line.at > 60_000;
+  if ($("story").dataset.at === String(line.at)) return; // so screen readers don't repeat it
+  $("story").dataset.at = String(line.at);
+  $("story").textContent = line.text;
+  if (line.by === "claude") {
+    const by = document.createElement("small");
+    by.textContent = "by Claude, an AI";
+    $("story").append(by);
+  }
+}
+showStory();
+setInterval(showStory, 10_000);
+
 // --- Shop ---
 type Shield = { x: number; y: number; r: number; team: number; left: number; until: number };
 const HINT = $("hint").textContent!;

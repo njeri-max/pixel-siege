@@ -1,0 +1,13 @@
+# Used by `make k8s`. The settings are the same files that Compose uses.
+namespace: siege
+resources: [namespace.yaml, data.yaml, game.yaml, front.yaml]
+configMapGenerator:
+  - name: caddy
+    files: [../caddy/Caddyfile]
+  - name: redpanda
+    files: [../redpanda-bootstrap.yml]
+  - name: defaults # for local use only; .env overrides them
+    literals: [S3_ACCESS_KEY=siege, S3_SECRET_KEY=siege-local-only, POSTGRES_PASSWORD=siege-local-only, GOMEMLIMIT=100MiB]
+secretGenerator:
+  - name: env
+    envs: [../../.env]

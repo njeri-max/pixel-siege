@@ -1,6 +1,6 @@
 # 🏰 Pixel Siege
 
-A multiplayer pixel war that I'm building so I can break it.
+A multiplayer pixel war that I built so I can break it.
 
 ![Four teams fighting for the canvas, with 62 players online and a leaderboard](docs/img/battle.png)
 
@@ -30,9 +30,15 @@ Then open the [control room](http://127.0.0.1:8080/control.html), send in 500 bo
 
 ![The control room, with 2,000 bots playing and a gateway that has just crashed](docs/img/control-room.png)
 
+And when the battle is over, [watch the replay](http://127.0.0.1:8080/replay.html).
+
+It runs on Kubernetes as well: `make k8s`, if you have kind and kubectl. `make k8s-down` removes it again.
+
+There's a commentator too. Put an `ANTHROPIC_API_KEY` in `.env` and Claude does the talking, which costs a little money per line. Without one, the lines are ready-made.
+
 No Docker? With Go and Node installed, `make run` gives you a small version that forgets everything when you close it.
 
-# 🗺 How far I've got
+# 🗺 How it grew
 
 | | Step | What it's really about |
 |---|---|---|
@@ -44,7 +50,7 @@ No Docker? With Go and Node installed, `make run` gives you a small version that
 | ✅ | [A shop with bombs and shields](docs/06-shop.md) | transactions, sagas, idempotency |
 | ✅ | [Seeing inside it](docs/07-seeing-inside.md) | metrics, tracing, dashboards |
 | ✅ | [A control room for breaking things](docs/08-control-room.md) | fault injection, circuit breakers, load shedding |
-| ⏳ | The finale | timelapse, an AI commentator, Kubernetes |
+| ✅ | [The finale](docs/09-finale.md) | event sourcing, an AI you can't rely on, Kubernetes |
 
 Each step has its own page with what I added, why, what went wrong and something to try yourself.
 
@@ -61,7 +67,8 @@ canvas nodes (3+)   each looks after its own part of the canvas
      |
  event log          every pixel ever painted, in order
      |
-scores and shop     read the log: one keeps the leaderboard, one pays out coins
+scores, shop,       read the log: the leaderboard, the coins,
+historian           and the replay with its commentary
 ```
 
 Your pixel only counts once the event log has it on disk. Then the canvas node tells every gateway, and the gateways tell everyone playing.
@@ -74,14 +81,15 @@ The canvas nodes also keep an eye on each other. If one goes quiet for 3 seconds
 
 | What I did | Saved pixels lost |
 |---|---|
-| Killed two of the three canvas nodes and left them dead | 0 of 3,383 |
-| Froze a node, let the others replace it, then woke it up | 0 of 3,988 |
-| Asked a node to stop politely | 0 of 856 |
-| Killed the gateway | 0 of 1,991 |
-| Killed the event log | 0 of 2,182 |
-| Killed Redis | 0 of 3,910 |
-| Killed etcd, which keeps track of who owns what | 0 of 4,053 |
-| Told a node to crash while the shop was hanging | 0 of 12,365 |
+| Killed two of the three canvas nodes and left them dead | 0 of 3,649 |
+| Froze a node, let the others replace it, then woke it up | 0 of 3,956 |
+| Asked a node to stop politely | 0 of 1,376 |
+| Killed the gateway | 0 of 1,974 |
+| Killed the event log | 0 of 2,470 |
+| Killed Redis | 0 of 3,822 |
+| Killed etcd, which keeps track of who owns what | 0 of 4,082 |
+| Told a node to crash while the shop was hanging | 0 of 12,447 |
+| Killed the historian and a canvas node | 0 of 3,815 |
 
 It also kills the leaderboard over and over, wipes it, and checks that it still matches the event log to the pixel.
 

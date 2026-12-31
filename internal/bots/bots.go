@@ -99,7 +99,8 @@ func join(ctx context.Context, url, name string) http.Header {
 	return nil
 }
 
-// play runs one bot, which wanders out from its team's corner painting blobs.
+// play runs one bot. It starts in its team's corner and paints blobs on its way to
+// somewhere random, so sooner or later it runs into the others.
 func play(ctx context.Context, url string, tag http.Header, team uint8, rate float64, st *stats) error {
 	conn, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: tag})
 	if err != nil {
@@ -145,8 +146,9 @@ func play(ctx context.Context, url string, tag http.Header, team uint8, rate flo
 		}
 	}()
 
-	const q = canvas.Size / 4
+	const q, stride = canvas.Size / 4, 45
 	x, y := q+q*2*int((team-1)%2), q+q*2*int((team-1)/2)
+	toX, toY := rand.IntN(canvas.Size), rand.IntN(canvas.Size)
 	gap := time.Duration(float64(time.Second) / rate)
 	sleep(ctx, rand.N(gap)) // avoid every bot firing at the same instant
 	tick := time.NewTicker(gap)
@@ -160,8 +162,11 @@ func play(ctx context.Context, url string, tag http.Header, team uint8, rate flo
 		case <-tick.C:
 		}
 		if n%25 == 0 { // move the blob
-			x = min(max(x+rand.IntN(41)-20, 0), canvas.Size-1)
-			y = min(max(y+rand.IntN(41)-20, 0), canvas.Size-1)
+			if max(toX-x, x-toX, toY-y, y-toY) < stride {
+				toX, toY = rand.IntN(canvas.Size), rand.IntN(canvas.Size)
+			}
+			x = min(max(x+min(max(toX-x, -stride), stride)+rand.IntN(41)-20, 0), canvas.Size-1)
+			y = min(max(y+min(max(toY-y, -stride), stride)+rand.IntN(41)-20, 0), canvas.Size-1)
 		}
 		req := api.Request{T: "place", ID: fmt.Sprint(n), Team: team,
 			X: min(max(x+rand.IntN(9)-4, 0), canvas.Size-1),
