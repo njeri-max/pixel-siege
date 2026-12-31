@@ -12,11 +12,15 @@ import (
 	"syscall"
 	"time"
 
+	"google.golang.org/grpc"
+
 	"github.com/njeri-max/pixel-siege/internal/api"
 	"github.com/njeri-max/pixel-siege/internal/auth"
+	"github.com/njeri-max/pixel-siege/internal/breaker"
 	"github.com/njeri-max/pixel-siege/internal/bus"
 	"github.com/njeri-max/pixel-siege/internal/cluster"
 	"github.com/njeri-max/pixel-siege/internal/coord"
+	"github.com/njeri-max/pixel-siege/internal/fleet"
 	"github.com/njeri-max/pixel-siege/internal/hub"
 	"github.com/njeri-max/pixel-siege/internal/limit"
 	"github.com/njeri-max/pixel-siege/internal/pb"
@@ -39,6 +43,9 @@ func main() {
 	store := flag.String("shop", "", "address of the shop (empty: no shop)")
 	follow := flag.Float64("follow", .01, "share of pixels to trace")
 	metrics := flag.String("metrics", "", "address to serve metrics on (empty: none)")
+	control := flag.Bool("control", false, "serve the control room, where anyone can break things")
+	full := flag.Int("max-players", 1500, "players this gateway takes at most (0 = no limit)")
+	waiting := flag.Int64("max-waiting", 2000, "pixels that may be waiting to be saved (0 = no limit)")
 	flag.Parse()
 	defer telemetry.Start("gateway", *metrics)()
 	if *name == "" {
@@ -69,14 +76,29 @@ func main() {
 	rdb := bus.Connect(*redis)
 	defer rdb.Close()
 
+	me := &fleet.Member{Redis: rdb, Service: "gateway", Name: *name}
+	me.StayDown(ctx)
 	limits := limit.NewRedis(*redis)
 	defer limits.Close()
 
 	h := hub.New()
-	s := &api.Server{World: c, Hub: h, WebDir: *web, Auth: signer, Limits: limits, Ink: ink, Follow: *follow, BehindProxy: *proxy,
+	s := &api.Server{World: c, Hub: h, WebDir: *web, Auth: signer, Limits: limits, Ink: ink, Follow: *follow, MaxPlayers: *full, MaxWaiting: *waiting, Owners: c.Owners, BehindProxy: *proxy,
 		Scores: scores.Board{Redis: rdb, Prefix: *board}}
+	if *control {
+		s.Fleet = fleet.Control{Redis: rdb}
+	}
+	// Everybody's browser asks for their coins every few seconds. With a sick shop
+	// all of those would wait for a timeout.
+	guard := &breaker.Breaker{Failures: 5, Rest: 2 * time.Second, Changed: func(st breaker.State) {
+		slog.Warn("shop breaker", "state", st)
+		telemetry.ShopOpen.Set(map[breaker.State]float64{breaker.Open: 1, breaker.Trying: 1}[st])
+	}}
+	me.Facts = func() map[string]any {
+		return map[string]any{"players": h.Online(), "saved": s.Stats.Saved.Load(), "fast": s.Stats.Fast.Load(),
+			"bad": s.Stats.Bad.Load(), "shop": guard.State()}
+	}
 	if *store != "" {
-		conn, err := cluster.Dial(*store)
+		conn, err := cluster.Dial(*store, grpc.WithChainUnaryInterceptor(guard.Interceptor))
 		if err != nil {
 			slog.Error("bad shop address", "err", err)
 			os.Exit(1)
@@ -101,6 +123,7 @@ func main() {
 			telemetry.Players.Set(float64(h.Online()))
 		}
 	}()
+	go me.Run(ctx)
 	go bus.PublishPresence(ctx, rdb, *name, h.Online)
 	slog.Info("gateway is up", "name", *name, "addr", *addr)
 	if err := api.Serve(ctx, *addr, s.Handler()); err != nil {

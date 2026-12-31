@@ -15,6 +15,7 @@ import (
 	"github.com/njeri-max/pixel-siege/internal/bus"
 	"github.com/njeri-max/pixel-siege/internal/canvas"
 	"github.com/njeri-max/pixel-siege/internal/eventlog"
+	"github.com/njeri-max/pixel-siege/internal/fleet"
 	"github.com/njeri-max/pixel-siege/internal/scores"
 	"github.com/njeri-max/pixel-siege/internal/tally"
 	"github.com/njeri-max/pixel-siege/internal/telemetry"
@@ -31,6 +32,13 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	rdb := bus.Connect(*redis)
+	defer rdb.Close()
+	host, _ := os.Hostname()
+	me := &fleet.Member{Redis: rdb, Service: "scores", Name: host}
+	me.StayDown(ctx)
+	go me.Run(ctx)
+
 	opening, cancel := context.WithTimeout(ctx, time.Minute)
 	events, err := eventlog.OpenKafka(opening, strings.Split(*brokers, ","), *topic, canvas.NumChunks)
 	cancel()
@@ -39,8 +47,6 @@ func main() {
 		os.Exit(1)
 	}
 	defer events.Close()
-	rdb := bus.Connect(*redis)
-	defer rdb.Close()
 
 	c := &tally.Counter{Log: events, Store: scores.Board{Redis: rdb, Prefix: *prefix}, Every: 250 * time.Millisecond}
 	if err := c.Run(ctx); err != nil {

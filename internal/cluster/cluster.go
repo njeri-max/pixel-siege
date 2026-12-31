@@ -66,15 +66,16 @@ func (c *Cluster) Update(s coord.State) {
 }
 
 // Dial opens a connection to one of our own services.
-func Dial(addr string) (*grpc.ClientConn, error) {
-	return grpc.NewClient(addr,
+func Dial(addr string, more ...grpc.DialOption) (*grpc.ClientConn, error) {
+	return grpc.NewClient(addr, append([]grpc.DialOption{
 		grpc.WithTransportCredentials(insecure.NewCredentials()), // private network only
 		// gRPC looks for its settings in DNS as well as the address. We have none
 		// there, and on some networks that lookup hangs for seconds.
 		grpc.WithDisableServiceConfig(),
-		grpc.WithUnaryInterceptor(telemetry.Client),
+		grpc.WithChainUnaryInterceptor(telemetry.Client),
 		grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: Keepalive, Timeout: 3 * time.Second}),
-		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoffConfig, MinConnectTimeout: 2 * time.Second}))
+		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoffConfig, MinConnectTimeout: 2 * time.Second}),
+	}, more...)...)
 }
 
 // connect must be called with mu held. It returns nil if the address is unusable.
@@ -355,6 +356,18 @@ func (n *node) play(ctx context.Context) error {
 	n.mu.Unlock()
 	n.giveUp(time.Now().Add(time.Hour))
 	return err
+}
+
+// Owners returns the name of the node that looks after each chunk.
+func (c *Cluster) Owners() (names [canvas.NumChunks]string) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for id, n := range c.routes {
+		if n != nil {
+			names[id] = n.name
+		}
+	}
+	return names
 }
 
 // Ready reports whether every part of the canvas has an owner we can reach.

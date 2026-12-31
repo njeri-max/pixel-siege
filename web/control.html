@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Control room · Pixel Siege</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 2 2' shape-rendering='crispEdges'><path fill='%23ff5d47' d='M0 0h1v1H0z'/><path fill='%2327c2b5' d='M1 0h1v1H1z'/><path fill='%238bd450' d='M0 1h1v1H0z'/><path fill='%23ffcb3d' d='M1 1h1v1H1z'/></svg>">
+<link rel="stylesheet" href="/src/control.css">
+</head>
+<body>
+<header>
+  <div><h1>Control room</h1><p>Break something. The game should survive.</p></div>
+  <a href="/">Back to the game</a>
+</header>
+<section id="now" aria-label="Right now">
+  <div class="tile"><span>Pixels saved a second</span><b id="rate">–</b></div>
+  <div class="tile"><span>Refused a second</span><b id="bad">–</b></div>
+  <div class="tile"><span>Saved within 250 ms, last 10 s</span><b id="kept">–</b></div>
+  <div class="tile"><span>Players</span><b id="players">–</b></div>
+  <div class="tile wide"><span>Last two minutes <i class="key saved"></i>saved <i class="key refused"></i>refused, pixels a second</span><canvas id="graph" height="64" role="img" aria-label="Pixels saved and refused a second"></canvas></div>
+</section>
+<main>
+  <section id="canvas">
+    <h2>Who looks after the canvas</h2>
+    <div id="chunks" role="img" aria-label="The 64 chunks of the canvas and their servers"></div>
+    <p id="orphans" role="status"></p>
+    <h2>Send in the bots</h2>
+    <div class="row" id="bots">
+      <button data-n="100">100</button><button data-n="500">500</button><button data-n="2000">2,000</button><button data-n="0">Send them home</button>
+      <span id="botcount"></span>
+    </div>
+  </section>
+  <section id="servers"></section>
+  <section id="log"><h2>What happened</h2><ol id="events" aria-live="polite"></ol></section>
+</main>
+<script type="module" src="/src/control.ts"></script>
+</body>
+</html>

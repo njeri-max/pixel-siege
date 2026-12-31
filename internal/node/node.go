@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/njeri-max/pixel-siege/internal/canvas"
+	"github.com/njeri-max/pixel-siege/internal/fleet"
 	"github.com/njeri-max/pixel-siege/internal/pb"
 	"github.com/njeri-max/pixel-siege/internal/telemetry"
 	"github.com/njeri-max/pixel-siege/internal/world"
@@ -21,7 +22,8 @@ const maxInFlight = 4096
 
 type Server struct {
 	pb.UnimplementedCanvasServer
-	World *world.World
+	World  *world.World
+	Faults *fleet.Faults // things that go wrong on purpose
 }
 
 func (s *Server) Play(stream grpc.BidiStreamingServer[pb.PlaceRequest, pb.PlaceReply]) error {
@@ -52,10 +54,18 @@ func (s *Server) Play(stream grpc.BidiStreamingServer[pb.PlaceRequest, pb.PlaceR
 		case <-ctx.Done():
 			return ctx.Err()
 		}
+		if s.Faults.Fail() {
+			out <- &pb.PlaceReply{Id: req.Id, Error: "broken on purpose"}
+			continue
+		}
 		s.World.Place(telemetry.Unpack(ctx, req.Trace), req.Player, int(req.X), int(req.Y), uint8(min(req.Team, 255)), func(seq uint64, err error) {
 			r := &pb.PlaceReply{Id: req.Id, Seq: seq}
 			if err != nil {
 				r.Error = err.Error()
+			}
+			if d := s.Faults.Delay(); d > 0 {
+				time.AfterFunc(d, func() { out <- r })
+				return
 			}
 			out <- r
 		})

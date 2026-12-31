@@ -106,6 +106,12 @@ func (s *Signer) Give(w http.ResponseWriter, r *http.Request, p Player) error {
 	return nil
 }
 
+// Header returns a tag as a request header, for bots that run on our side.
+func (s *Signer) Header(p Player) (http.Header, error) {
+	token, err := s.Sign(p, time.Now())
+	return http.Header{"Cookie": {cookie + "=" + token}}, err
+}
+
 // From returns the player who sent a request, if their tag is valid.
 func (s *Signer) From(r *http.Request) (Player, bool) {
 	c, err := r.Cookie(cookie)

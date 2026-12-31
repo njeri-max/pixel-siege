@@ -26,6 +26,10 @@ make up CANVAS=5   # more servers, even while people are playing
 
 Pick a name, then drag to paint, scroll to zoom, hold Space to move around. Every 10 pixels earn you a coin, and coins buy bombs and shields. Open a second window (a private one, so you're someone else) and fight yourself.
 
+Then open the [control room](http://127.0.0.1:8080/control.html), send in 500 bots and crash a server while they play.
+
+![The control room, with 2,000 bots playing and a gateway that has just crashed](docs/img/control-room.png)
+
 No Docker? With Go and Node installed, `make run` gives you a small version that forgets everything when you close it.
 
 # 🗺 How far I've got
@@ -39,8 +43,8 @@ No Docker? With Go and Node installed, `make run` gives you a small version that
 | ✅ | [Fast and fair](docs/05-fast-and-fair.md) | caching, rate limiting, logins, leaderboards |
 | ✅ | [A shop with bombs and shields](docs/06-shop.md) | transactions, sagas, idempotency |
 | ✅ | [Seeing inside it](docs/07-seeing-inside.md) | metrics, tracing, dashboards |
-| ⏳ | A control room for breaking things | fault injection, circuit breakers, load shedding |
-| | The finale | timelapse, an AI commentator, Kubernetes |
+| ✅ | [A control room for breaking things](docs/08-control-room.md) | fault injection, circuit breakers, load shedding |
+| ⏳ | The finale | timelapse, an AI commentator, Kubernetes |
 
 Each step has its own page with what I added, why, what went wrong and something to try yourself.
 
@@ -70,21 +74,25 @@ The canvas nodes also keep an eye on each other. If one goes quiet for 3 seconds
 
 | What I did | Saved pixels lost |
 |---|---|
-| Killed two of the three canvas nodes and left them dead | 0 of 3,571 |
-| Froze a node, let the others replace it, then woke it up | 0 of 2,899 |
-| Asked a node to stop politely | 0 of 854 |
-| Killed the gateway | 0 of 1,995 |
-| Killed the event log | 0 of 2,192 |
-| Killed Redis | 0 of 4,118 |
-| Killed etcd, which keeps track of who owns what | 0 of 4,044 |
+| Killed two of the three canvas nodes and left them dead | 0 of 3,383 |
+| Froze a node, let the others replace it, then woke it up | 0 of 3,988 |
+| Asked a node to stop politely | 0 of 856 |
+| Killed the gateway | 0 of 1,991 |
+| Killed the event log | 0 of 2,182 |
+| Killed Redis | 0 of 3,910 |
+| Killed etcd, which keeps track of who owns what | 0 of 4,053 |
+| Told a node to crash while the shop was hanging | 0 of 12,365 |
 
 It also kills the leaderboard over and over, wipes it, and checks that it still matches the event log to the pixel.
 
 Then it goes shopping while the shop keeps crashing, and checks that nobody paid twice, paid for nothing, or got a free bomb.
+
+With 2,000 bots, my laptop saves 8,000 to 9,700 pixels a second. That's more than it can do comfortably, so some take longer than I'd like. It turns people away when it's full instead of falling over.
 
 And it has a pretend player watching the whole time, to check that what people see on screen is the real canvas and not a stale one.
 
 # 🔭 Not there yet
 
 - There are no passwords, so someone determined can keep joining under new names.
+- There's only one balancer, so if that goes, nobody gets in until it's back.
 - It runs on one laptop. There's no public link to play on yet.

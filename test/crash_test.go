@@ -205,11 +205,11 @@ func (g *game) start(name string) {
 	case "gateway", "gateway-2":
 		// All games share one Redis, but they never run at the same time.
 		cmd = exec.Command(filepath.Join(g.bin, "gateway"), "-addr", g.addrs[name], "-etcd", etcd,
-			"-prefix", "/"+g.topic, "-redis", redis, "-web", "", "-scores", g.topic+":", "-ink", g.ink, "-ink-rate", g.ink, "-shop", g.addrs["shop"])
+			"-prefix", "/"+g.topic, "-redis", redis, "-web", "", "-scores", g.topic+":", "-ink", g.ink, "-ink-rate", g.ink, "-shop", g.addrs["shop"], "-control", "-name", name)
 		cmd.Env = append(os.Environ(), "TOKEN_KEY="+g.key)
 	case "shop", "shop-2":
 		cmd = exec.Command(filepath.Join(g.bin, "shop"), "-addr", g.addrs[name], "-brokers", broker, "-topic", g.topic,
-			"-etcd", etcd, "-prefix", "/"+g.topic, "-schema", g.topic, "-give-up", "4s")
+			"-etcd", etcd, "-prefix", "/"+g.topic, "-schema", g.topic, "-give-up", "4s", "-name", name, "-redis", redis)
 		cmd.Env = append(os.Environ(), "DATABASE_URL="+database())
 	case "scores", "scores-2":
 		cmd = exec.Command(filepath.Join(g.bin, "scores"), "-brokers", broker, "-topic", g.topic, "-redis", redis, "-scores", g.topic+":")

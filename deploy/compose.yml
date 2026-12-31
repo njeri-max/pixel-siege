@@ -95,7 +95,7 @@ services:
 
   gateway:
     image: pixel-siege:local
-    entrypoint: ["/bin/gateway", "-metrics=:9200", "-addr=:8080", "-web=/web", "-behind-proxy", "-shop=shop:9100", "-redis=redis:6379", "-etcd=etcd:2379"]
+    entrypoint: ["/bin/gateway", "-metrics=:9200", "-addr=:8080", "-web=/web", "-behind-proxy", "-control", "-shop=shop:9100", "-redis=redis:6379", "-etcd=etcd:2379"]
     environment:
       <<: *go-env
       TOKEN_KEY: ${TOKEN_KEY:-} # signs players' name tags; `make up` creates it
@@ -117,13 +117,24 @@ services:
   # Pays out coins and delivers bombs and shields. You can still paint without it.
   shop:
     image: pixel-siege:local
-    entrypoint: ["/bin/shop", "-metrics=:9200", "-brokers=redpanda:9092", "-etcd=etcd:2379"]
+    entrypoint: ["/bin/shop", "-metrics=:9200", "-brokers=redpanda:9092", "-etcd=etcd:2379", "-redis=redis:6379"]
     environment:
       <<: *go-env
       DATABASE_URL: postgres://siege:${POSTGRES_PASSWORD:-siege-local-only}@postgres:5432/siege
     depends_on: [redpanda, etcd, postgres, canvas]
     restart: unless-stopped
     mem_limit: 128m
+
+  # Bots, waiting for the control room to call them.
+  swarm:
+    image: pixel-siege:local
+    entrypoint: ["/bin/swarm", "-wait", "-url=ws://balancer:8080/ws", "-redis=redis:6379"]
+    environment:
+      GOMEMLIMIT: 320MiB
+      TOKEN_KEY: ${TOKEN_KEY:-} # so that they can skip the queue at the door
+    depends_on: [balancer]
+    restart: unless-stopped
+    mem_limit: 384m # 2,000 bots need room
 
   # The front door: shares players between the gateways.
   balancer:
@@ -132,8 +143,9 @@ services:
     command: caddy run --config /etc/caddy/Caddyfile --adapter caddyfile --watch
     volumes: ["./caddy:/etc/caddy:ro"]
     ports: ["127.0.0.1:8080:8080"]
+    environment: { GOMEMLIMIT: 320MiB }
     restart: unless-stopped
-    mem_limit: 128m
+    mem_limit: 384m # 2,000 bots killed it at 128m
 
   # --- Optional: `make watch` starts these three ---
 

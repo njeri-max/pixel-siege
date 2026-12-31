@@ -23,6 +23,7 @@ import (
 	"github.com/njeri-max/pixel-siege/internal/cluster"
 	"github.com/njeri-max/pixel-siege/internal/coord"
 	"github.com/njeri-max/pixel-siege/internal/eventlog"
+	"github.com/njeri-max/pixel-siege/internal/fleet"
 	"github.com/njeri-max/pixel-siege/internal/keeper"
 	"github.com/njeri-max/pixel-siege/internal/node"
 	"github.com/njeri-max/pixel-siege/internal/pb"
@@ -64,13 +65,15 @@ func run(ctx context.Context) error {
 	if *reach == "" {
 		*reach = *name + ":9000"
 	}
+	rdb := bus.Connect(*redis)
+	defer rdb.Close()
+	me := &fleet.Member{Redis: rdb, Service: "canvas", Name: *name}
+	me.StayDown(ctx)
 	events, store, err := connect(ctx)
 	if err != nil {
 		return err
 	}
 	defer events.Close()
-	rdb := bus.Connect(*redis)
-	defer rdb.Close()
 	notes, err := coord.Connect(strings.Split(*etcd, ","), *prefix)
 	if err != nil {
 		return err
@@ -87,9 +90,9 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	srv := grpc.NewServer(grpc.UnaryInterceptor(telemetry.Server), grpc.KeepaliveEnforcementPolicy(
+	srv := grpc.NewServer(grpc.ChainUnaryInterceptor(telemetry.Server, me.Faults.Interceptor), grpc.KeepaliveEnforcementPolicy(
 		keepalive.EnforcementPolicy{MinTime: cluster.Keepalive / 2, PermitWithoutStream: true}))
-	pb.RegisterCanvasServer(srv, &node.Server{World: w})
+	pb.RegisterCanvasServer(srv, &node.Server{World: w, Faults: &me.Faults})
 
 	// When asked to stop, the keeper needs everything else to keep working while it
 	// hands its chunks over. So ctx stops the keeper, and the keeper stops the rest.
@@ -104,6 +107,8 @@ func run(ctx context.Context) error {
 			telemetry.Chunks.Set(float64(w.Count()))
 		}
 	})
+	me.Facts = func() map[string]any { return map[string]any{"chunks": w.Count()} }
+	wg.Go(func() { me.Run(live) })
 	wg.Go(func() { w.SaveEvery(live, *every) })
 	wg.Go(func() { out.Run(live, 50*time.Millisecond) })
 	slog.Info("canvas node is up", "node", *name, "addr", *reach)

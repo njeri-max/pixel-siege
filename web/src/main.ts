@@ -283,6 +283,8 @@ refresh();
 document.addEventListener("visibilitychange", refresh); // you may have joined in another tab
 setInterval(() => { if (!document.hidden) { showTop(); readShop(); if (playing) whoAmI(); } }, 3000);
 
+fetch("/api/fleet").then((r) => { $("control").hidden = !r.ok; }, () => {});
+
 let nextId = 0;
 function paint(x: number, y: number) {
   if (x < 0 || y < 0 || x >= SIZE || y >= SIZE || !playing || ink < 1) return;

@@ -17,10 +17,12 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/keepalive"
 
+	"github.com/njeri-max/pixel-siege/internal/bus"
 	"github.com/njeri-max/pixel-siege/internal/canvas"
 	"github.com/njeri-max/pixel-siege/internal/cluster"
 	"github.com/njeri-max/pixel-siege/internal/coord"
 	"github.com/njeri-max/pixel-siege/internal/eventlog"
+	"github.com/njeri-max/pixel-siege/internal/fleet"
 	"github.com/njeri-max/pixel-siege/internal/pb"
 	"github.com/njeri-max/pixel-siege/internal/shop"
 	"github.com/njeri-max/pixel-siege/internal/tally"
@@ -34,6 +36,8 @@ var (
 	etcd    = flag.String("etcd", "127.0.0.1:2379", "comma-separated etcd endpoints")
 	prefix  = flag.String("prefix", "/siege", "etcd key prefix")
 	space   = flag.String("schema", "shop", "Postgres schema")
+	redis   = flag.String("redis", "127.0.0.1:6379", "Redis address, for the control room")
+	name    = flag.String("name", "", "unique name (default: hostname)")
 	giveUp  = flag.Duration("give-up", 15*time.Second, "how long to try to deliver before refunding")
 	metrics = flag.String("metrics", "", "address to serve metrics on (empty: none)")
 )
@@ -50,6 +54,14 @@ func main() {
 }
 
 func run(ctx context.Context) error {
+	if *name == "" {
+		*name, _ = os.Hostname()
+	}
+	rdb := bus.Connect(*redis)
+	defer rdb.Close()
+	me := &fleet.Member{Redis: rdb, Service: "shop", Name: *name}
+	me.StayDown(ctx)
+	go me.Run(ctx)
 	store, err := open(ctx)
 	if err != nil {
 		return err
@@ -75,7 +87,7 @@ func run(ctx context.Context) error {
 	ctx, stop := context.WithCancelCause(ctx)
 	c := cluster.New(ctx)
 	s := shop.New(store, c, *giveUp)
-	srv := grpc.NewServer(grpc.UnaryInterceptor(telemetry.Server), grpc.KeepaliveEnforcementPolicy(
+	srv := grpc.NewServer(grpc.ChainUnaryInterceptor(telemetry.Server, me.Faults.Interceptor), grpc.KeepaliveEnforcementPolicy(
 		keepalive.EnforcementPolicy{MinTime: cluster.Keepalive / 2, PermitWithoutStream: true}))
 	pb.RegisterShopServer(srv, s)
 	var wg sync.WaitGroup

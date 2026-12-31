@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -77,10 +78,29 @@ type Server struct {
 	// reports can be believed. Otherwise anyone could make one up.
 	BehindProxy bool
 
+	// Limits on how much this gateway takes on. Beyond them it says no at once,
+	// so that the people already playing do not suffer. 0 means no limit.
+	MaxPlayers int
+	MaxWaiting int64 // pixels on their way to being saved
+
+	Fleet  Fleet                           // nil hides the control room
+	Owners func() [canvas.NumChunks]string // who looks after each chunk
+
+	Stats    Stats
+	waiting  atomic.Int64
 	canvases cache.Latest[picture]
+	fleets   cache.Stale[fleetView]
 	tables   cache.Stale[scores.Table]
 	shops    cache.Stale[shopWindow]
 }
+
+// Stats counts since the start, for the control room.
+type Stats struct {
+	Saved, Fast, Bad atomic.Int64 // Fast is the part of Saved within the promise
+}
+
+// promise is what we aim for: see deploy/watch/rules.yml.
+const promise = 250 * time.Millisecond
 
 // picture is the whole canvas, compressed once for everyone who gets it.
 type picture struct{ raw, gz []byte }
@@ -122,6 +142,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/scores", s.getScores)
 	mux.HandleFunc("GET /api/shop", s.getShop)
 	mux.HandleFunc("POST /api/buy", s.buy)
+	if s.Fleet != nil {
+		s.fleets.Load, s.fleets.Timeout, s.fleets.Fresh, s.fleets.TooOld = s.loadFleet, time.Second, 400*time.Millisecond, time.Second
+		mux.HandleFunc("GET /api/fleet", s.getFleet)
+		mux.HandleFunc("POST /api/chaos", s.chaos)
+	}
 	mux.HandleFunc("GET /ws", s.whenReady(s.socket))
 	if s.WebDir != "" {
 		mux.Handle("GET /", static(s.WebDir))
@@ -303,6 +328,12 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 
 // socket lets anyone watch. Only players with a valid name tag may paint.
 func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
+	if s.MaxPlayers > 0 && s.Hub.Online() >= s.MaxPlayers {
+		telemetry.TurnedAway.Inc()
+		w.Header().Set("Retry-After", "5")
+		http.Error(w, "the battlefield is full, try again soon", http.StatusServiceUnavailable)
+		return
+	}
 	conn, err := websocket.Accept(w, r, nil) // rejects cross-origin browsers
 	if err != nil {
 		return
@@ -378,6 +409,14 @@ func (p *painter) handle(ctx context.Context, data []byte, reply func(Reply)) {
 		refuse(err.Error(), nil)
 		return
 	}
+	// If pixels come in faster than they can be saved, a queue only makes everyone
+	// slow. This costs no ink.
+	if p.s.MaxWaiting > 0 && p.s.waiting.Load() >= p.s.MaxWaiting {
+		telemetry.Pixels.WithLabelValues(telemetry.Busy).Inc()
+		p.s.Stats.Bad.Add(1)
+		refuse("too busy, try again", nil)
+		return
+	}
 	// Remembering that the bucket is empty lets us turn a flood away without
 	// asking Redis about every message in it.
 	none := 0
@@ -403,14 +442,26 @@ func (p *painter) handle(ctx context.Context, data []byte, reply func(Reply)) {
 		return
 	}
 	ink := whole(got)
+	p.s.waiting.Add(1)
 	p.s.World.Place(pctx, p.ID, req.X, req.Y, req.Team, func(seq uint64, err error) {
-		telemetry.Pixels.WithLabelValues(outcome(err)).Inc()
+		p.s.waiting.Add(-1)
+		result, took := outcome(err), time.Since(began)
+		telemetry.Pixels.WithLabelValues(result).Inc()
+		switch {
+		case result == telemetry.Saved:
+			p.s.Stats.Saved.Add(1)
+			if took <= promise {
+				p.s.Stats.Fast.Add(1)
+			}
+		case result != telemetry.Shielded:
+			p.s.Stats.Bad.Add(1)
+		}
 		telemetry.End(journey, err)
 		if err != nil {
 			refuse(err.Error(), ink)
 			return
 		}
-		telemetry.PixelSeconds.Observe(time.Since(began).Seconds())
+		telemetry.PixelSeconds.Observe(took.Seconds())
 		reply(Reply{T: "ack", ID: req.ID, Seq: seq, Ink: ink})
 	})
 }

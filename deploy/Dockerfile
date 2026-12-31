@@ -19,7 +19,7 @@ RUN go build \
     go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc
 COPY cmd/ cmd/
 COPY internal/ internal/
-RUN mkdir /out && go build -ldflags="-s -w" -o /out/ ./cmd/gateway ./cmd/canvas ./cmd/scores ./cmd/shop
+RUN mkdir /out && go build -ldflags="-s -w" -o /out/ ./cmd/gateway ./cmd/canvas ./cmd/scores ./cmd/shop ./cmd/swarm
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=go /out/ /bin/

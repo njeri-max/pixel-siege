@@ -8,6 +8,8 @@
 		}
 		# A WebSocket lasts for hours, so count open connections, not requests.
 		lb_policy least_conn
+		# Our messages are tiny. The usual 32 KB each way adds up with 2,000 players.
+		stream_buffer_size 4KiB
 		# If a gateway cannot be reached, try another and avoid it for a while.
 		lb_try_duration 3s
 		fail_duration 5s

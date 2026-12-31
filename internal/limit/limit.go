@@ -9,11 +9,11 @@ import (
 	"math"
 	"strconv"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/njeri-max/pixel-siege/internal/breaker"
 	"github.com/njeri-max/pixel-siege/internal/telemetry"
 )
 
@@ -113,11 +113,11 @@ const (
 type Redis struct {
 	rdb   *redis.Client
 	local *Memory
-	retry atomic.Int64 // Unix nanoseconds; until then, do not bother Redis
+	watch breaker.Breaker
 }
 
 func NewRedis(addr string) *Redis {
-	return &Redis{local: NewMemory(), rdb: redis.NewClient(&redis.Options{Addr: addr,
+	return &Redis{local: NewMemory(), watch: breaker.Breaker{Failures: 1, Rest: redisBreak}, rdb: redis.NewClient(&redis.Options{Addr: addr,
 		// Players are waiting, so a slow answer is as bad as no answer.
 		MaxRetries: -1, DialTimeout: redisPatience, ReadTimeout: redisPatience, WriteTimeout: redisPatience,
 		ContextTimeoutEnabled: true})}
@@ -126,7 +126,7 @@ func NewRedis(addr string) *Redis {
 func (l *Redis) Close() error { return l.rdb.Close() }
 
 func (l *Redis) Take(ctx context.Context, key string, b Bucket, cost float64) Result {
-	if time.Now().UnixNano() < l.retry.Load() {
+	if !l.watch.Allow() {
 		telemetry.LocalInk.Inc()
 		return l.local.Take(ctx, key, b, cost)
 	}
@@ -138,6 +138,7 @@ func (l *Redis) Take(ctx context.Context, key string, b Bucket, cost float64) Re
 		text, _ := got[1].(string)
 		var left float64
 		if left, err = strconv.ParseFloat(text, 64); err == nil {
+			l.watch.Done(true)
 			r := Result{OK: ok == 1, Left: left}
 			if !r.OK {
 				r.Wait = take(left, 0, b, cost).Wait
@@ -146,7 +147,7 @@ func (l *Redis) Take(ctx context.Context, key string, b Bucket, cost float64) Re
 		}
 	}
 	if ctx.Err() == nil {
-		l.retry.Store(time.Now().Add(redisBreak).UnixNano())
+		l.watch.Done(false)
 		slog.Warn("limits are counted locally for now", "err", err)
 	}
 	return l.local.Take(ctx, key, b, cost)

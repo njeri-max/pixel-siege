@@ -5,12 +5,13 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
 
-// How a pixel ended. The first is what we want and the next two are our fault.
+// How a pixel ended. The first is what we want and the next three are our fault.
 // The rest are the rules of the game, and say nothing about how healthy we are.
 const (
 	Saved    = "saved"
 	Offline  = "offline"
 	Failed   = "failed"
+	Busy     = "busy" // turned away because we have too much to do
 	Shielded = "shielded"
 	OutOfInk = "out_of_ink"
 	Invalid  = "invalid"
@@ -42,6 +43,9 @@ var (
 	Snapshots = counter("siege_snapshots_total", "Snapshots saved, by result.", "result")
 	LocalInk  = promauto.NewCounter(prometheus.CounterOpts{Name: "siege_ink_local_total", Help: "Ink counted locally because Redis was away."})
 
+	TurnedAway = promauto.NewCounter(prometheus.CounterOpts{Name: "siege_turned_away_total", Help: "Connections refused because the gateway was full."})
+	ShopOpen   = promauto.NewGauge(prometheus.GaugeOpts{Name: "siege_shop_breaker_open", Help: "1 while this gateway has stopped asking the shop."})
+
 	Behind = promauto.NewGauge(prometheus.GaugeOpts{Name: "siege_behind",
 		Help: "Records in the event log that this service has not counted yet."})
 	Orders     = counter("siege_orders_total", "Settled orders.", "item", "status")
@@ -49,7 +53,7 @@ var (
 )
 
 func init() { // show zero rather than nothing before the first one happens
-	for _, r := range []string{Saved, Offline, Failed, Shielded, OutOfInk, Invalid} {
+	for _, r := range []string{Saved, Offline, Failed, Busy, Shielded, OutOfInk, Invalid} {
 		Pixels.WithLabelValues(r)
 	}
 	for _, i := range []string{"bomb", "shield"} {
