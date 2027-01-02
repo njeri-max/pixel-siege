@@ -109,7 +109,9 @@ func (f *Film) add(s world.Step) {
 	if s.Item == item.Bomb && len(s.Points) > 0 {
 		f.bombs++
 	}
-	f.painted += len(s.Points)
+	if s.Item != item.Repair { // tidying up is not news
+		f.painted += len(s.Points)
+	}
 	var fr *frame
 	for _, p := range s.Points {
 		if p.X%step != 0 || p.Y%step != 0 {

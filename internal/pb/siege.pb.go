@@ -32,6 +32,7 @@ type UseRequest struct {
 	Team          uint32                 `protobuf:"varint,7,opt,name=team,proto3" json:"team,omitempty"`
 	Player        string                 `protobuf:"bytes,8,opt,name=player,proto3" json:"player,omitempty"`
 	LastsMs       int64                  `protobuf:"varint,9,opt,name=lasts_ms,json=lastsMs,proto3" json:"lasts_ms,omitempty"`
+	Cells         []byte                 `protobuf:"bytes,10,opt,name=cells,proto3" json:"cells,omitempty"` // for a repair: which pixels, 2 bytes each
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -127,6 +128,13 @@ func (x *UseRequest) GetLastsMs() int64 {
 		return x.LastsMs
 	}
 	return 0
+}
+
+func (x *UseRequest) GetCells() []byte {
+	if x != nil {
+		return x.Cells
+	}
+	return nil
 }
 
 type UseReply struct {
@@ -986,7 +994,7 @@ var File_siege_proto protoreflect.FileDescriptor
 
 const file_siege_proto_rawDesc = "" +
 	"\n" +
-	"\vsiege.proto\x12\bsiege.v1\"\xbd\x01\n" +
+	"\vsiege.proto\x12\bsiege.v1\"\xd3\x01\n" +
 	"\n" +
 	"UseRequest\x12\x14\n" +
 	"\x05order\x18\x01 \x01(\tR\x05order\x12\x12\n" +
@@ -997,7 +1005,9 @@ const file_siege_proto_rawDesc = "" +
 	"\x01r\x18\x06 \x01(\rR\x01r\x12\x12\n" +
 	"\x04team\x18\a \x01(\rR\x04team\x12\x16\n" +
 	"\x06player\x18\b \x01(\tR\x06player\x12\x19\n" +
-	"\blasts_ms\x18\t \x01(\x03R\alastsMs\"\"\n" +
+	"\blasts_ms\x18\t \x01(\x03R\alastsMs\x12\x14\n" +
+	"\x05cells\x18\n" +
+	" \x01(\fR\x05cells\"\"\n" +
 	"\bUseReply\x12\x16\n" +
 	"\x06landed\x18\x01 \x01(\bR\x06landed\"*\n" +
 	"\x10GetWalletRequest\x12\x16\n" +

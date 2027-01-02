@@ -69,6 +69,10 @@ func (s *Server) buy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "join first", http.StatusUnauthorized)
 		return
 	}
+	if s.banned(p.ID) {
+		http.Error(w, Banned, http.StatusForbidden)
+		return
+	}
 	if s.Shop == nil {
 		http.Error(w, "there is no shop here", http.StatusNotFound)
 		return

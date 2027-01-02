@@ -2,7 +2,8 @@
 //
 // The tag says who you are and is signed with a key only the gateways have. Any
 // gateway can check one by itself, with no session table and no lookup. The price
-// is that a tag cannot be taken back before it expires.
+// is that a tag cannot be taken back before it expires. What we can do is keep a
+// short list of the players who are banned: see internal/guard.
 package auth
 
 import (
@@ -15,6 +16,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	goaway "github.com/TwiN/go-away"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -25,7 +27,10 @@ const (
 	minKey   = 32 // bytes; a short key could be guessed offline from one tag
 )
 
-var ErrBadName = errors.New("names are 2 to 16 letters, numbers, spaces, - or _")
+var (
+	ErrBadName  = errors.New("names are 2 to 16 letters, numbers, spaces, - or _")
+	ErrRudeName = errors.New("that name is a bit rude, pick another one")
+)
 
 type Player struct {
 	ID   string `json:"id"`
@@ -68,6 +73,11 @@ func CleanName(s string) (string, error) {
 		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune(" -_", r) {
 			return "", ErrBadName
 		}
+	}
+	// A word list only knows the usual suspects, and only in English. The rest is up
+	// to a moderator.
+	if goaway.IsProfane(s) {
+		return "", ErrRudeName
 	}
 	return s, nil
 }

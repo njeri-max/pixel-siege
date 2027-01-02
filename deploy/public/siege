@@ -1,0 +1,138 @@
+#!/bin/sh
+# Runs the public game. It has its own data and its own passwords, and shares nothing
+# with `make up` except the code.
+set -eu
+cd "$(dirname "$0")/../.."
+umask 077 # backups and passwords are nobody else's business
+
+PROJECT=siege-public
+ENV=.env.public
+VOLUMES="redpanda storage postgres etcd"
+KEEP=7 # backups
+
+# Otherwise a value left over in the shell would win from the file.
+unset SITE BIND HTTP_PORT HTTPS_PORT TOKEN_KEY S3_ACCESS_KEY S3_SECRET_KEY POSTGRES_PASSWORD ALERT_URL ANTHROPIC_API_KEY CANVAS GATEWAY
+
+die() { echo "siege: $*" >&2; exit 1; }
+
+if docker compose version >/dev/null 2>&1; then COMPOSE="docker compose"; else COMPOSE=docker-compose; fi
+compose() { $COMPOSE -p "$PROJECT" --env-file "$ENV" -f deploy/compose.yml -f deploy/public/compose.yml "$@"; }
+
+value() { sed -n "s/^$1=//p" "$ENV" | tail -1; }
+
+settings() {
+	if [ ! -e "$ENV" ]; then
+		cat > "$ENV" <<-END
+			# The address of the game. localhost only works on this computer.
+			SITE=localhost
+			# Who can reach it: 127.0.0.1 is only this computer, 0.0.0.0 is everyone.
+			BIND=127.0.0.1
+			HTTP_PORT=80
+			HTTPS_PORT=443
+			# Where to send a message when the game is down: an ntfy.sh, Discord or Slack webhook.
+			ALERT_URL=
+			# Made up at random. Keep them secret and do not change them.
+			TOKEN_KEY=$(openssl rand -hex 32)
+			S3_ACCESS_KEY=$(openssl rand -hex 10)
+			S3_SECRET_KEY=$(openssl rand -hex 24)
+			POSTGRES_PASSWORD=$(openssl rand -hex 24)
+		END
+		echo "made $ENV with fresh passwords"
+	fi
+	for k in TOKEN_KEY S3_SECRET_KEY POSTGRES_PASSWORD; do
+		v=$(value $k)
+		[ "${#v}" -ge 32 ] || die "$k in $ENV is missing or too short"
+	done
+	[ -n "$(value SITE)" ] || die "SITE in $ENV is empty"
+}
+
+# The caddy image is here anyway and has tar in it.
+box() {
+	mounts=
+	for v in $VOLUMES; do mounts="$mounts -v ${PROJECT}_$v:/v/$v"; done
+	docker run --rm -i --network none $mounts "$@"
+}
+image() { sed -n 's/^ *image: \(caddy@.*\)/\1/p' deploy/compose.yml; }
+
+# The log, the coins and the notebook have to match, so nothing may write meanwhile.
+# That costs a short break.
+backup() {
+	mkdir -p backups
+	out=backups/siege-$(date -u +%Y%m%d-%H%M%S).tar.gz
+	quiet="canvas gateway scores shop historian redpanda storage postgres etcd redis"
+	trap 'rm -f "$out.part"; compose start >/dev/null 2>&1' EXIT
+	began=$(date +%s)
+	compose stop $quiet 2>/dev/null
+	box -v "$PWD/$ENV:/v/env:ro" "$(image)" tar czf - -C /v env $VOLUMES > "$out.part"
+	trap - EXIT
+	compose start 2>/dev/null
+	echo "the break took $(($(date +%s) - began)) seconds"
+	check "$out.part"
+	mv "$out.part" "$out"
+	ls -t backups/siege-*.tar.gz | tail -n +$((KEEP + 1)) | while read -r old; do rm "$old"; done
+	echo "saved $out ($(du -h "$out" | cut -f1 | tr -d ' ')). Keep a copy somewhere else too."
+}
+
+check() {
+	list=$(tar tzf "$1") || die "$1 is damaged"
+	for v in env $VOLUMES; do
+		echo "$list" | grep "^$v" >/dev/null || die "$1 is not complete: no $v"
+	done
+}
+
+restore() {
+	[ -f "${1:-}" ] || die "which backup? ls backups"
+	check "$1"
+	if [ -e "$ENV" ]; then
+		# The database remembers its password, so the two have to belong together.
+		[ "$(tar xzOf "$1" env | sed -n 's/^POSTGRES_PASSWORD=//p')" = "$(value POSTGRES_PASSWORD)" ] ||
+			die "this backup has other passwords than $ENV. Move $ENV away and try again to use those of the backup."
+	fi
+	if [ "${2:-}" != --yes ]; then
+		printf 'This replaces everything in the public game by %s.\nType "restore" to go on: ' "$1"
+		read -r answer
+		[ "$answer" = restore ] || die "nothing has changed"
+	fi
+	[ -e "$ENV" ] || tar xzOf "$1" env > "$ENV"
+	compose down 2>/dev/null
+	compose up --no-start 2>/dev/null # makes the volumes, if this is a new server
+	box "$(image)" sh -ec 'for v in "$@"; do find "/v/$v" -mindepth 1 -delete; done; tar xzf - -C /v "$@"' sh $VOLUMES < "$1"
+	compose up -d 2>/dev/null
+	echo "restored $1"
+}
+
+cmd=${1:-help}
+[ $# -eq 0 ] || shift
+case $cmd in
+up)
+	settings
+	compose up -d --build --remove-orphans
+	port=$(value HTTPS_PORT)
+	[ "${port:-443}" = 443 ] && port= || port=:$port
+	echo "https://$(value SITE)$port"
+	[ "$(value BIND)" = 0.0.0.0 ] || echo "(only on this computer; see docs/10-going-public.md)"
+	;;
+restore) restore "$@" ;;
+down | status | logs | mod | backup)
+	[ -e "$ENV" ] || die "nothing here yet, start with: deploy/public/siege up"
+	settings
+	case $cmd in
+	down) compose down ;; # keeps the data
+	status) compose ps ;;
+	logs) compose logs --tail 100 "$@" ;;
+	mod) compose run --rm -T mod "$@" ;;
+	backup) backup ;;
+	esac
+	;;
+*)
+	cat <<-END
+		deploy/public/siege up              start the public game, or update it
+		deploy/public/siege down            stop it, keeping the data
+		deploy/public/siege status          what is running
+		deploy/public/siege logs [SERVICE]  the last messages
+		deploy/public/siege mod ...         deal with vandals: who, ban, undo, kick
+		deploy/public/siege backup          save everything, with a short break
+		deploy/public/siege restore FILE    go back to a backup
+	END
+	;;
+esac

@@ -13,6 +13,9 @@ const (
 	// Cancel is not for sale. It makes sure that an order which has not arrived
 	// yet never will, so that its price can be paid back.
 	Cancel = "cancel"
+	// Repair is not for sale either. It is how a moderator undoes vandalism: it
+	// gives back the pixels it lists, and no shield stops it.
+	Repair = "repair"
 )
 
 // PixelsPerCoin is how much painting earns one coin.

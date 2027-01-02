@@ -4,3 +4,5 @@ bin/
 data/
 .env
 .DS_Store
+.env.public
+backups/

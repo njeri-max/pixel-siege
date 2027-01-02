@@ -19,6 +19,7 @@ type Step struct {
 	At     int64 // Unix milliseconds; never goes back within a chunk, 0 if unknown
 	Team   uint8
 	Item   string
+	Player string         // who did it; empty for old pixels and for repairs
 	Points []canvas.Point // the pixels it painted
 }
 
@@ -35,5 +36,5 @@ func (p *Replay) Read(id int, data []byte) Step {
 	}
 	c.latest = max(c.latest, r.Epoch)
 	points, _ := c.effects.apply(id, r)
-	return Step{At: c.effects.Clock, Team: r.Team, Item: r.Item, Points: points}
+	return Step{At: c.effects.Clock, Team: r.Team, Item: r.Item, Player: r.Player, Points: points}
 }

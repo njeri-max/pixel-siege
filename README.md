@@ -83,6 +83,7 @@ make up CANVAS=5   # more servers, even while people are playing
 | ✅ | [Seeing inside it](docs/07-seeing-inside.md) | metrics, tracing, dashboards |
 | ✅ | [A control room for breaking things](docs/08-control-room.md) | fault injection, circuit breakers, load shedding |
 | ✅ | [The finale](docs/09-finale.md) | event sourcing, an AI you can't rely on, Kubernetes |
+| ✅ | [Ready for strangers](docs/10-going-public.md) | HTTPS, abuse limits, moderation, backups, alerts |
 
 Each step has its own page with what I added, why, what went wrong and something to try yourself.
 
@@ -133,6 +134,6 @@ And it has a pretend player watching the whole time, to check that what people s
 
 # 🔭 Not there yet
 
-- There are no passwords, so someone determined can keep joining under new names.
+- There are no passwords, so someone determined can keep joining under new names. I can ban them and undo what they painted, but they can come back.
 - There's only one balancer, so if that goes, nobody gets in until it's back.
-- It runs on one laptop. There's no public link to play on yet.
+- There's no public link to play on yet. The [version for the internet](docs/10-going-public.md) is ready and tested, but so far only on my laptop.

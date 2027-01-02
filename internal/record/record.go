@@ -23,6 +23,7 @@ type Record struct {
 	Order string `json:"order,omitempty"`
 	R     int    `json:"r,omitempty"`
 	Lasts int64  `json:"lasts,omitempty"` // milliseconds
+	Cells []byte `json:"cells,omitempty"` // for a repair: see canvas.PackCells
 }
 
 func (r Record) Encode() []byte {

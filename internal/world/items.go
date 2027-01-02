@@ -36,6 +36,7 @@ type Order struct {
 	Chunk, X, Y, R   int
 	Team             uint8
 	Lasts            time.Duration
+	Cells            []byte // only for a repair, which may also make pixels empty again
 }
 
 type shield struct {
@@ -137,6 +138,11 @@ func (e *effects) use(id int, r record.Record) (points []canvas.Point) {
 	}
 	landed := false
 	switch r.Item {
+	case item.Repair:
+		if r.Team <= canvas.Teams {
+			points = canvas.UnpackCells(id, r.Cells)
+		}
+		landed = len(points) > 0
 	case item.Bomb:
 		points, landed = free, len(free) > 0
 	case item.Shield:
@@ -152,9 +158,13 @@ func (e *effects) use(id int, r record.Record) (points []canvas.Point) {
 // Use delivers an order. done learns whether it had an effect. It is safe to call
 // again with the same order after an error, however often: it only counts once.
 func (w *World) Use(ctx context.Context, o Order, done func(landed bool, err error)) {
-	known := o.Item == item.Bomb || o.Item == item.Shield || o.Item == item.Cancel
+	known := o.Item == item.Bomb || o.Item == item.Shield || o.Item == item.Cancel || o.Item == item.Repair
+	team := o.Team
+	if o.Item == item.Repair && team == 0 {
+		team = 1 // only here is "nobody" a fine answer
+	}
 	if !known || o.ID == "" || o.Chunk < 0 || o.Chunk >= canvas.NumChunks || o.R < 0 || o.R > canvas.ChunkSize ||
-		canvas.Validate(o.X, o.Y, o.Team) != nil {
+		canvas.Validate(o.X, o.Y, team) != nil {
 		done(false, ErrBadItem)
 		return
 	}
@@ -173,7 +183,7 @@ func (w *World) Use(ctx context.Context, o Order, done func(landed bool, err err
 		return
 	}
 	w.append(ctx, o.Chunk, nil, record.Record{X: o.X, Y: o.Y, Team: o.Team, Player: o.Player, Item: o.Item, Order: o.ID,
-		R: o.R, Lasts: o.Lasts.Milliseconds()}, func(_ uint64, err error) {
+		R: o.R, Lasts: o.Lasts.Milliseconds(), Cells: o.Cells}, func(_ uint64, err error) {
 		if err != nil {
 			done(false, err)
 			return

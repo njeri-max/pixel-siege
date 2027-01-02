@@ -94,7 +94,7 @@ func (s *Server) Use(ctx context.Context, req *pb.UseRequest) (*pb.UseReply, err
 	}
 	got := make(chan answer, 1)
 	s.World.Use(ctx, world.Order{ID: req.Order, Item: req.Item, Player: req.Player, Chunk: int(req.Chunk), X: int(req.X), Y: int(req.Y),
-		R: int(req.R), Team: uint8(min(req.Team, 255)), Lasts: time.Duration(req.LastsMs) * time.Millisecond},
+		R: int(req.R), Team: uint8(min(req.Team, 255)), Lasts: time.Duration(req.LastsMs) * time.Millisecond, Cells: req.Cells},
 		func(landed bool, err error) { got <- answer{landed, err} })
 	select {
 	case <-ctx.Done():

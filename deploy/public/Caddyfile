@@ -1,0 +1,47 @@
+# The front door of the public game. Caddy gets a certificate for SITE by itself and
+# renews it. For localhost it signs its own, which browsers warn about.
+{
+	admin off
+	servers {
+		max_header_size 16KB
+		timeouts {
+			read_header 10s
+			read_body 10s
+			idle 2m
+		}
+	}
+}
+
+{$SITE:localhost} {
+	request_body {
+		max_size 16KB
+	}
+	header {
+		# Only our own files may run here, and nobody may put the game in a frame.
+		Content-Security-Policy "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+	# Browsers remember this for a year, for every port. So never on localhost.
+	@real not host localhost
+	header @real Strict-Transport-Security "max-age=31536000"
+
+	# The same routes as at home: see deploy/caddy/Caddyfile.
+	@history path /api/timelapse /api/story
+	reverse_proxy @history historian:9300
+
+	reverse_proxy {
+		dynamic a {
+			name gateway
+			port 8080
+			refresh 1s
+		}
+		lb_policy least_conn
+		stream_buffer_size 4KiB
+		lb_try_duration 3s
+		fail_duration 5s
+	}
+}

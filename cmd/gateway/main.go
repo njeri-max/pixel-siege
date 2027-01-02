@@ -21,6 +21,7 @@ import (
 	"github.com/njeri-max/pixel-siege/internal/cluster"
 	"github.com/njeri-max/pixel-siege/internal/coord"
 	"github.com/njeri-max/pixel-siege/internal/fleet"
+	"github.com/njeri-max/pixel-siege/internal/guard"
 	"github.com/njeri-max/pixel-siege/internal/hub"
 	"github.com/njeri-max/pixel-siege/internal/limit"
 	"github.com/njeri-max/pixel-siege/internal/pb"
@@ -44,6 +45,7 @@ func main() {
 	follow := flag.Float64("follow", .01, "share of pixels to trace")
 	metrics := flag.String("metrics", "", "address to serve metrics on (empty: none)")
 	control := flag.Bool("control", false, "serve the control room, where anyone can break things")
+	public := flag.Bool("public", false, "strict limits per network address, for a game on the internet")
 	full := flag.Int("max-players", 1500, "players this gateway takes at most (0 = no limit)")
 	waiting := flag.Int64("max-waiting", 2000, "pixels that may be waiting to be saved (0 = no limit)")
 	flag.Parse()
@@ -54,6 +56,10 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if *public && *control {
+		slog.Error("-public and -control do not go together: strangers would get to break things")
+		os.Exit(1)
+	}
 	signer, err := auth.NewSigner(os.Getenv("TOKEN_KEY"))
 	if err != nil {
 		slog.Error("TOKEN_KEY is missing or too short; `make up` creates one", "err", err)
@@ -73,6 +79,8 @@ func main() {
 			inbox.Saw(id, cl.Epoch)
 		}
 	})
+	banned := &guard.Bans{}
+	go banned.Follow(ctx, notes)
 	rdb := bus.Connect(*redis)
 	defer rdb.Close()
 
@@ -82,8 +90,11 @@ func main() {
 	defer limits.Close()
 
 	h := hub.New()
-	s := &api.Server{World: c, Hub: h, WebDir: *web, Auth: signer, Limits: limits, Ink: ink, Follow: *follow, MaxPlayers: *full, MaxWaiting: *waiting, Owners: c.Owners, BehindProxy: *proxy,
+	s := &api.Server{World: c, Hub: h, WebDir: *web, Auth: signer, Limits: limits, Ink: ink, Follow: *follow, MaxPlayers: *full, MaxWaiting: *waiting, Owners: c.Owners, BehindProxy: *proxy, Banned: banned.Has,
 		Scores: scores.Board{Redis: rdb, Prefix: *board}}
+	if *public {
+		s.Strict = &api.Public
+	}
 	if *control {
 		s.Fleet = fleet.Control{Redis: rdb}
 	}

@@ -6,6 +6,7 @@
 package canvas
 
 import (
+	"encoding/binary"
 	"errors"
 	"sync"
 )
@@ -90,6 +91,26 @@ func (c *Canvas) Apply(ev Event, commit func(Event)) {
 
 // Point is a position on the canvas.
 type Point struct{ X, Y int }
+
+// PackCells writes down pixels of one chunk as 2 bytes each.
+func PackCells(points []Point) []byte {
+	out := make([]byte, 0, 2*len(points))
+	for _, p := range points {
+		out = binary.BigEndian.AppendUint16(out, uint16(offset(p.X, p.Y)))
+	}
+	return out
+}
+
+// UnpackCells is the reverse. Anything that is not a pixel of the chunk is skipped.
+func UnpackCells(id int, cells []byte) (points []Point) {
+	x0, y0 := Corner(id)
+	for ; len(cells) >= 2; cells = cells[2:] {
+		if i := int(binary.BigEndian.Uint16(cells)); i < ChunkSize*ChunkSize {
+			points = append(points, Point{x0 + i%ChunkSize, y0 + i/ChunkSize})
+		}
+	}
+	return points
+}
 
 // ApplyMany moves a chunk forward by one event that paints several pixels, all of
 // which must be inside it.

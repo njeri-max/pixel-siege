@@ -83,10 +83,16 @@ type Server struct {
 	MaxPlayers int
 	MaxWaiting int64 // pixels on their way to being saved
 
+	// Strict adds the limits per network address that a game on the internet needs.
+	Strict *Strict
+	// Banned reports whether a player may no longer paint. nil means nobody is.
+	Banned func(player string) bool
+
 	Fleet  Fleet                           // nil hides the control room
 	Owners func() [canvas.NumChunks]string // who looks after each chunk
 
 	Stats    Stats
+	sockets  perAddress
 	waiting  atomic.Int64
 	canvases cache.Latest[picture]
 	fleets   cache.Stale[fleetView]
@@ -130,13 +136,17 @@ func (r Reply) message() hub.Message {
 }
 
 func (s *Server) Handler() http.Handler {
+	s.sockets.max = math.MaxInt
+	if s.Strict != nil {
+		s.sockets.max = s.Strict.Sockets
+	}
 	s.canvases.Load, s.canvases.Timeout = s.loadCanvas, 5*time.Second
 	s.tables.Load, s.tables.Timeout, s.tables.Fresh, s.tables.TooOld = s.loadTable, 2*time.Second, time.Second, 5*time.Second
 	s.shops.Load, s.shops.Timeout, s.shops.Fresh, s.shops.TooOld = s.loadShop, 2*time.Second, 500*time.Millisecond, 2*time.Second
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
 	mux.HandleFunc("GET /readyz", s.whenReady(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ready") }))
-	mux.HandleFunc("GET /api/canvas", s.whenReady(s.getCanvas))
+	mux.HandleFunc("GET /api/canvas", s.whenReady(s.perVisitor(s.getCanvas)))
 	mux.HandleFunc("POST /api/join", s.join)
 	mux.HandleFunc("GET /api/me", s.me)
 	mux.HandleFunc("GET /api/scores", s.getScores)
@@ -148,6 +158,9 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("POST /api/chaos", s.chaos)
 	}
 	mux.HandleFunc("GET /ws", s.whenReady(s.socket))
+	if s.Fleet == nil { // without its servers the page would only be confusing
+		mux.HandleFunc("GET /control.html", http.NotFound)
+	}
 	if s.WebDir != "" {
 		mux.Handle("GET /", static(s.WebDir))
 	}
@@ -244,7 +257,11 @@ func writeJSON(w http.ResponseWriter, caching string, v any) {
 // join gives a new player a name tag. Someone who already has one keeps their ID,
 // so this is also how you change your name.
 func (s *Server) join(w http.ResponseWriter, r *http.Request) {
-	if res := s.Limits.Take(r.Context(), "join:"+s.address(r), joins, 1); !res.OK {
+	bucket := joins
+	if s.Strict != nil {
+		bucket = s.Strict.Joins
+	}
+	if res := s.Limits.Take(r.Context(), "join:"+s.address(r), bucket, 1); !res.OK {
 		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(res.Wait.Seconds()))))
 		http.Error(w, "too many new players from your network, try again soon", http.StatusTooManyRequests)
 		return
@@ -264,6 +281,9 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.Auth.From(r)
 	if !ok {
 		p.ID = auth.NewID()
+	} else if s.banned(p.ID) {
+		http.Error(w, Banned, http.StatusForbidden)
+		return
 	}
 	p.Name = name
 	if err := s.Auth.Give(w, r, p); err != nil {
@@ -291,11 +311,11 @@ func (s *Server) address(r *http.Request) string {
 	if s.BehindProxy {
 		// Our balancer replaces whatever the visitor put here.
 		if a := r.Header.Get("X-Forwarded-For"); a != "" {
-			return a
+			return network(a)
 		}
 	}
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	return host
+	return network(host)
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
@@ -334,6 +354,13 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the battlefield is full, try again soon", http.StatusServiceUnavailable)
 		return
 	}
+	from := s.address(r)
+	if !s.sockets.enter(from) {
+		telemetry.TurnedAway.Inc()
+		http.Error(w, "too many open games from your network", http.StatusTooManyRequests)
+		return
+	}
+	defer s.sockets.leave(from)
 	conn, err := websocket.Accept(w, r, nil) // rejects cross-origin browsers
 	if err != nil {
 		return
@@ -353,7 +380,9 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 
 	p := &painter{s: s}
 	if p.Player, p.ok = s.Auth.From(r); p.ok {
-		s.remember(ctx, p.Player) // again, in case Redis has been wiped since they joined
+		if !s.banned(p.ID) {
+			s.remember(ctx, p.Player) // again, in case Redis has been wiped since they joined
+		}
 		left := s.Limits.Take(ctx, "ink:"+p.ID, s.Ink, 0)
 		client.Send(Reply{T: "hello", Ink: whole(left)}.message())
 	}
@@ -402,6 +431,10 @@ func (p *painter) handle(ctx context.Context, data []byte, reply func(Reply)) {
 	}
 	if !p.ok {
 		refuse("join first", nil)
+		return
+	}
+	if p.s.banned(p.ID) {
+		refuse(Banned, nil)
 		return
 	}
 	if err := canvas.Validate(req.X, req.Y, req.Team); err != nil { // mistakes cost nothing

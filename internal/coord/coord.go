@@ -64,6 +64,45 @@ func (c *Client) tidy(id int) string {
 	return fmt.Sprintf("tidy/%s%02d", strings.TrimPrefix(c.prefix, "/"), id)
 }
 
+// Bans also live outside the watched part. They are here because this is the one
+// small store that every gateway already talks to and that survives a restart.
+const bans = "bans/"
+
+func (c *Client) ban(player string) string {
+	return bans + strings.TrimPrefix(c.prefix, "/") + player
+}
+
+// Ban keeps a player from painting until Unban. why is a note for moderators.
+func (c *Client) Ban(ctx context.Context, player, why string) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	_, err := c.etcd.Put(ctx, c.ban(player), why)
+	return err
+}
+
+// Unban reports whether the player was banned at all.
+func (c *Client) Unban(ctx context.Context, player string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	resp, err := c.etcd.Delete(ctx, c.ban(player))
+	return err == nil && resp.Deleted > 0, err
+}
+
+// Bans returns everyone who is banned, and why.
+func (c *Client) Bans(ctx context.Context) (map[string]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	resp, err := c.etcd.Get(ctx, c.ban(""), clientv3.WithPrefix())
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, kv := range resp.Kvs {
+		out[strings.TrimPrefix(string(kv.Key), c.ban(""))] = string(kv.Value)
+	}
+	return out, nil
+}
+
 // Read returns the current state.
 func (c *Client) Read(ctx context.Context) (State, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)

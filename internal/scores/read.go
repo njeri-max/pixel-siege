@@ -85,3 +85,8 @@ func (b Board) Mine(ctx context.Context, id string) (Mine, error) {
 	}
 	return Mine{Today: int(got.Score), Rank: int(got.Rank) + 1}, err
 }
+
+// Name returns what a player calls themselves, or nothing if we do not know.
+func (b Board) Name(ctx context.Context, id string) string {
+	return b.Redis.HGet(ctx, b.names(), id).Val()
+}

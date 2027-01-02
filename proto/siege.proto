@@ -31,6 +31,7 @@ message UseRequest {
   uint32 team = 7;
   string player = 8;
   int64 lasts_ms = 9;
+  bytes cells = 10; // for a repair: which pixels, 2 bytes each
 }
 message UseReply { bool landed = 1; } // false: it had no effect, and never will
 

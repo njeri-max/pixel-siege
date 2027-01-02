@@ -3,6 +3,7 @@ module github.com/njeri-max/pixel-siege
 go 1.26.1
 
 require (
+	github.com/TwiN/go-away v1.8.1
 	github.com/anthropics/anthropic-sdk-go/v2 v2.27.0
 	github.com/cespare/xxhash/v2 v2.3.0
 	github.com/coder/websocket v1.8.17
