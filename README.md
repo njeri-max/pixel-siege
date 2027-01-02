@@ -2,7 +2,9 @@
 
 A multiplayer pixel war that I built so I can break it.
 
-![Four teams fighting for the canvas, with 62 players online and a leaderboard](docs/img/battle.png)
+![Picking a name and a team, painting a heart, dropping a bomb, putting up a shield, then crashing a server while everyone keeps playing](docs/img/play.gif)
+
+That's the real game, with 250 bots as the other players.
 
 # 💡 The idea?
 
@@ -14,17 +16,38 @@ My rule is that nothing gets added until the game needs it. And once it's in, I 
 
 # 🎮 Play it
 
-You'll need Docker and docker-compose. On a Mac I use Colima: `colima start --cpu 4 --memory 3`
+There's no website to play it on yet, so you start your own copy. It's free, and everything stays on your computer.
+
+**1. Get Docker.** I use Colima on my Mac:
 
 ```sh
-make up      # open http://127.0.0.1:8080
-make bots    # playing alone is boring, so this brings 40 bots (needs Go)
-make watch   # dashboards and traces on http://127.0.0.1:3000
-make down    # stops everything, your canvas is kept
-make up CANVAS=5   # more servers, even while people are playing
+brew install colima docker docker-compose
+colima start --cpu 4 --memory 3
 ```
 
-Pick a name, then drag to paint, scroll to zoom, hold Space to move around. Every 10 pixels earn you a coin, and coins buy bombs and shields. Open a second window (a private one, so you're someone else) and fight yourself.
+On Windows or Linux, [Docker Desktop](https://docs.docker.com/get-started/get-docker/) is the easy way. On Windows, do the next step inside [WSL](https://learn.microsoft.com/windows/wsl/install). You'll also need `git` and `make`, and `docker-compose version` should print a version. I've only played it on a Mac myself.
+
+**2. Get the game and start it.**
+
+```sh
+git clone https://github.com/njeri-max/pixel-siege.git
+cd pixel-siege
+make up
+```
+
+The first time takes a few minutes and needs about 10 GB of free space. After that it's quick.
+
+**3. Open http://127.0.0.1:8080** and pick a name.
+
+# 🖌 How it works
+
+You're on one of four teams, and the team with the most pixels is winning.
+
+- **Drag** to paint. You have 60 drops of ink, and 12 come back every second.
+- **Scroll** to zoom, and hold **Space** to move around.
+- **Every 10 pixels earn a coin.** A bomb (15 coins) paints a big circle. A shield (25 coins) keeps other teams out for a minute.
+
+Open a second window (a private one, so you're someone else) and fight yourself.
 
 Then open the [control room](http://127.0.0.1:8080/control.html), send in 500 bots and crash a server while they play.
 
@@ -37,6 +60,15 @@ It runs on Kubernetes as well: `make k8s`, if you have kind and kubectl. `make k
 There's a commentator too. Put an `ANTHROPIC_API_KEY` in `.env` and Claude does the talking, which costs a little money per line. Without one, the lines are ready-made.
 
 No Docker? With Go and Node installed, `make run` gives you a small version that forgets everything when you close it.
+
+Some more things you can run:
+
+```sh
+make bots    # playing alone is boring, so this brings 40 bots (needs Go)
+make watch   # dashboards and traces on http://127.0.0.1:3000
+make down    # stops everything, your canvas is kept
+make up CANVAS=5   # more servers, even while people are playing
+```
 
 # 🗺 How it grew
 
